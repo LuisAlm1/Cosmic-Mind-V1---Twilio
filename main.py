@@ -847,6 +847,88 @@ async def handle_exception(e):
     app.logger.error(f"Excepción no manejada: {str(e)}")
     return "Internal Server Error", 500
 
+@app.route('/', methods=['POST'])
+async def inicio():
+    """Webhook de Twilio para gestionar mensajes entrantes y responder."""
+    form = await quart_request.form
+    from_number = form.get('From')
+    UserName = form.get('ProfileName')
+    message_body = form.get('Body', '').strip()
+    message_sid = form.get('MessageSid')
+    assistant_id = user_assistants.get(from_number, DEFAULT_ASSISTANT_ID)
+
+    # Manejar el comando `List Assistants`
+    if message_body.lower() == "list assistants":
+        # Solicitar la contraseña antes de listar los asistentes
+        pending_auth[from_number] = True
+        response_message = "Por favor, ingresa la contraseña para ver los asistentes disponibles."
+        response = MessagingResponse()
+        response.message(response_message)
+        return str(response)
+
+    # Verificar la contraseña ingresada por el usuario
+    if from_number in pending_auth and pending_auth[from_number]:
+        if message_body == ACCESS_PASSWORD:
+            # Usuario autenticado, mostrar la lista de asistentes
+            if available_assistants:
+                assistants_list = "\n".join(
+                    [f"{name} (ID: {assistant_id})" for assistant_id, name in available_assistants.items()]
+                )
+                response_message = f"Asistentes disponibles:\n{assistants_list}"
+            else:
+                response_message = "No se encontraron asistentes disponibles."
+            # Finalizar el estado de autenticación
+            pending_auth.pop(from_number, None)
+        else:
+            # Contraseña incorrecta
+            response_message = "Contraseña incorrecta. Por favor, inténtalo nuevamente."
+
+        response = MessagingResponse()
+        response.message(response_message)
+        return str(response)
+
+    # Manejar el comando `Cambiar a (nombre del asistente)`
+    if message_body.lower().startswith("cambiar a "):
+        assistant_name = message_body[10:].strip().lower()
+        new_assistant_id = assistant_name_to_id.get(assistant_name)
+        if new_assistant_id:
+            user_assistants[from_number] = new_assistant_id
+            assistant_id = new_assistant_id
+            response_message = f"Asistente cambiado a '{available_assistants[new_assistant_id]}'."
+            # Crear un nuevo hilo para el nuevo asistente
+            user_id = await get_user_id(from_number)
+            await get_or_create_openai_thread(user_id, assistant_id, UserName)
+        else:
+            response_message = "El nombre del asistente no es válido."
+        
+        # Enviar la respuesta de confirmación o de error
+        response = MessagingResponse()
+        response.message(response_message)
+        return str(response)
+
+    # Manejar el comando `Reiniciar hilo`
+    if message_body.lower() == "reiniciar hilo":
+        user_id = await get_user_id(from_number)
+        current_thread_id = await get_current_thread_id(user_id, assistant_id)  # Supongamos que existe esta función
+        if current_thread_id:
+            # Eliminar el hilo actual
+            await delete_openai_thread(current_thread_id)  # Supongamos que esta función elimina el hilo
+
+            # Crear un nuevo hilo
+            new_thread_id = await get_or_create_openai_thread(user_id, assistant_id, UserName)
+            response_message = "Hilo reiniciado exitosamente."
+        else:
+            response_message = "No se encontró un hilo activo para reiniciar."
+
+        # Enviar la respuesta de confirmación o de error
+        response = MessagingResponse()
+        response.message(response_message)
+        return str(response)
+
+    # Procesar mensaje general (que no es un comando específico)
+    asyncio.create_task(procesar_mensaje(form, assistant_id))
+    return "", 200, {'Content-Type': 'text/plain'}
+
 if __name__ == '__main__':
     app.run(host= '0.0.0.0', port=5000)
     #app.run(host='0.0.0.0', port=8009) #Puerto de produccion
