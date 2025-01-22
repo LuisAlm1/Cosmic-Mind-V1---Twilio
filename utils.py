@@ -132,10 +132,6 @@ async def restart_run(thread_id, run_id):
         logging.getLogger().error(f"Error al reiniciar el run: {str(e)}")
         return None
 
-import asyncio
-import json
-
-
 async def send_to_assistant(
     client,
     content,
@@ -388,7 +384,6 @@ async def generate_audio_response(response_text, logger):
         return None"""
 
 
-import inspect
 
 async def handle_function_execution(tool_call, logger, to_number):
     try:
