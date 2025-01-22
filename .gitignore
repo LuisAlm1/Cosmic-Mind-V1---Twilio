@@ -1,0 +1,6 @@
+setup_mongo.sh
+*.log*
+*.deb
+venv
+__pycache__
+.env

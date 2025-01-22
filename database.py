@@ -1,0 +1,380 @@
+import os
+import asyncio
+import logging
+from enum import Enum as PyEnum
+from contextlib import asynccontextmanager
+from datetime import datetime
+
+from dotenv import load_dotenv
+from sqlalchemy import (
+    Column,
+    String,
+    Integer,
+    Text,
+    TIMESTAMP,
+    Boolean,
+    ForeignKey,
+    func,
+    DateTime,
+    Enum as SqlEnum,
+    select,
+)
+from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
+from sqlalchemy.orm import declarative_base, relationship, sessionmaker
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+import asyncpg
+
+
+
+
+# Configuración de logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    handlers=[logging.StreamHandler()]
+)
+logger = logging.getLogger(__name__)
+
+# Cargar variables de entorno desde el archivo .env
+load_dotenv(dotenv_path="/root/CosmicMind-externo/.env")
+
+# Información de conexión a la base de datos con validación
+DB_NAME = os.getenv("DB_NAME")
+DB_USER = os.getenv("DB_USER")
+DB_PASSWORD = os.getenv("DB_PASSWORD")
+DB_HOST = os.getenv("DB_HOST")
+DB_PORT = os.getenv("DB_PORT")
+
+missing_vars = [var for var in ["DB_NAME", "DB_USER", "DB_PASSWORD", "DB_HOST", "DB_PORT"] if not os.getenv(var)]
+if missing_vars:
+    logger.error(f"Faltan las siguientes variables de entorno: {', '.join(missing_vars)}")
+    raise EnvironmentError(f"Faltan las siguientes variables de entorno: {', '.join(missing_vars)}")
+
+# Declarative base de SQLAlchemy
+Base = declarative_base()
+
+# Definimos un Enum para los estados de los clientes
+class UserStatus(PyEnum):
+    LEAD = "LEAD"
+    INTERESTED = "INTERESTED"
+    PAID_CUSTOMER = "PAID_CUSTOMER"
+
+# Definición de modelos
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    phone_number = Column(String, unique=True, nullable=False)
+    email = Column(String, unique=True, nullable=True)  # Opcional
+    name = Column(String, nullable=True)  # Opcional
+    created_at = Column(DateTime, default=datetime.utcnow)
+    status = Column(SqlEnum(UserStatus, name="userstatus", create_type=True, postgresql_enum=True), 
+                    default=UserStatus.LEAD, 
+                    nullable=False)
+
+    # Relaciones
+    threads = relationship("Thread", back_populates="user", cascade="all, delete-orphan")
+    payments = relationship("Payment", back_populates="user", cascade="all, delete-orphan")
+
+    # Método to_dict para User
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "phone_number": self.phone_number,
+            "email": self.email,
+            "name": self.name,
+            "created_at": self.created_at.isoformat(),
+            "status": self.status.value  # Si status es un enum
+        }
+
+class Assistant(Base):
+    __tablename__ = 'assistants'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    assistant_id = Column(String, unique=True, nullable=False)
+    assistant_name = Column(String, nullable=False)
+
+    # Relaciones
+    threads = relationship("Thread", back_populates="assistant", cascade="all, delete-orphan")
+    
+     # Agrega este método
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'assistant_id': self.assistant_id,
+            'assistant_name': self.assistant_name,
+        }
+
+class Thread(Base):
+    __tablename__ = "threads"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    thread_id = Column(String, unique=True, nullable=False)
+    user_id = Column(Integer, ForeignKey('users.id'), nullable=False)
+    assistant_id = Column(String, ForeignKey('assistants.assistant_id'), nullable=False)
+    phone_number = Column(String, nullable=True)  # Añadir este campo
+    is_deleted = Column(Boolean, default=False, nullable=False)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+
+    # Relaciones
+    user = relationship("User", back_populates="threads")
+    assistant = relationship("Assistant", back_populates="threads")
+    messages = relationship("Message", back_populates="thread", cascade="all, delete-orphan")
+    images = relationship("Image", back_populates="thread", cascade="all, delete-orphan")
+
+    # Agrega este método
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'thread_id': self.thread_id,
+            'user_id': self.user_id,
+            'assistant_id': self.assistant_id,
+            'phone_number': self.phone_number,
+            'is_deleted': self.is_deleted,
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+        }
+
+class Message(Base):
+    __tablename__ = "messages"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    message_id = Column(String, unique=True, nullable=False)
+    thread_id = Column(Integer, ForeignKey('threads.id'), nullable=False)
+    message_content = Column(Text, nullable=False)  # Este es el campo correcto
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    processed = Column(Boolean, default=False, nullable=False)
+    media_url = Column(String, nullable=True)  # URL multimedia opcional
+
+    # Relaciones
+    thread = relationship("Thread", back_populates="messages")
+    
+    # Agrega este método
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'message_id': self.message_id,
+            'thread_id': self.thread_id,
+            'message_content': self.message_content,
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+            'processed': self.processed,
+            'media_url': self.media_url,
+        }
+
+class Image(Base):
+    __tablename__ = "images"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    thread_id = Column(Integer, ForeignKey('threads.id'), nullable=False)
+    message_id = Column(String, nullable=False)
+    image_url = Column(String, nullable=False)
+    analysis_result = Column(Text, nullable=True)
+
+    # Relaciones
+    thread = relationship("Thread", back_populates="images")
+    
+     # Agrega este método
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'thread_id': self.thread_id,
+            'message_id': self.message_id,
+            'image_url': self.image_url,
+            'analysis_result': self.analysis_result,
+        }
+
+class Payment(Base):
+    __tablename__ = "payments"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey('users.id'), nullable=False)
+    payment_method = Column(String, nullable=False)
+    payment_id = Column(String, nullable=True)
+    payment_description = Column(String, nullable=True)
+    payment_proof = Column(String, nullable=True)
+    amount = Column(Integer, nullable=False)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    status = Column(String, default='pending')  # Nueva columna para el estado del pago
+
+    # Relaciones
+    user = relationship("User", back_populates="payments")
+
+    # Agrega este método
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'user_id': self.user_id,
+            'payment_method': self.payment_method,
+            'payment_id': self.payment_id,
+            'payment_description': self.payment_description,
+            'payment_proof': self.payment_proof,
+            'amount': self.amount,
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+            'status': self.status  # Incluir el estado en la representación de dict
+        }
+
+# Configuración de la base de datos y la sesión asincrónica
+DATABASE_URL = f"postgresql+asyncpg://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
+print(f"DATABASE_URL: {DATABASE_URL}")
+engine = create_async_engine(
+    DATABASE_URL,
+    echo=False,
+    future=True,
+    pool_pre_ping=True  # Verifica la validez de la conexión antes de usarla
+)
+AsyncSessionLocal = sessionmaker(
+    bind=engine,
+    class_=AsyncSession,
+    expire_on_commit=False,
+    autoflush=False,
+    autocommit=False,
+)
+
+
+# Función para obtener una sesión asincrónica
+@asynccontextmanager
+async def get_session() -> AsyncSession:
+    async with AsyncSessionLocal() as session:
+        try:
+            yield session
+            await session.commit()
+        except (SQLAlchemyError, asyncpg.exceptions.InterfaceError) as e:
+            if "connection is closed" in str(e):
+                logger.error("Conexión cerrada detectada, reintentando...")
+                await session.rollback()  # Rollback de la sesión
+            logger.error(f"Error en la sesión de la base de datos: {e}")
+            raise
+
+# Función para crear las tablas si no existen
+async def create_tables():
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        logger.info(f"Tablas creadas exitosamente en '{DB_NAME}'.")
+    except SQLAlchemyError as e:
+        logger.error(f"Error al crear las tablas: {e}")
+        raise
+
+# Función para agregar un nuevo usuario
+async def add_user(phone_number: str, email: str = None, name: str = None) -> None:
+    """Agregar un nuevo usuario, permitiendo email y nombre opcionales."""
+    async with get_session() as session:
+        new_user = User(
+            phone_number=phone_number,
+            email=email,
+            name=name,
+            status=UserStatus.LEAD
+        )
+        logger.debug(f"Creando nuevo usuario con status: {new_user.status.value}")
+        session.add(new_user)
+        try:
+            await session.commit()
+            logger.info(f"Usuario agregado exitosamente: {phone_number}")
+        except IntegrityError:
+            await session.rollback()
+            logger.warning(f"El número de teléfono ya existe: {phone_number}")
+            raise ValueError(f"El número de teléfono '{phone_number}' ya está registrado.")
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error al agregar el usuario: {e}")
+            raise
+
+# Función para actualizar el estado de un usuario
+async def update_user_status(phone_number: str, new_status: str) -> None:
+    async with get_session() as session:
+        try:
+            result = await session.execute(
+                select(User).filter_by(phone_number=phone_number)
+            )
+            user: User = result.scalar_one_or_none()
+            if user is None:
+                logger.warning(f"Usuario no encontrado: {phone_number}")
+                raise ValueError(f"Usuario con número de teléfono '{phone_number}' no encontrado.")
+
+            try:
+                user.status = UserStatus[new_status.upper()]
+                logger.debug(f"Actualizando status de usuario {phone_number} a: {user.status.value}")
+            except KeyError:
+                logger.error(f"Estado inválido proporcionado: {new_status}")
+                raise ValueError(f"Estado inválido: '{new_status}'. Valores permitidos: {[status.value for status in UserStatus]}")
+
+            session.add(user)
+            await session.commit()
+            logger.info(f"Estado del usuario '{phone_number}' actualizado a '{user.status.value}'.")
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error al actualizar el estado del usuario: {e}")
+            raise
+
+
+#_________________________Endpoints
+
+from quart import Blueprint, jsonify, request
+from sqlalchemy.future import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from datetime import datetime
+from database import get_session, Thread
+
+# Crear un Blueprint para las rutas de administración
+admin_bp = Blueprint('admin', __name__)
+
+@admin_bp.route('/admin/conversations', methods=['GET'])
+async def get_all_messages():
+    """
+    Endpoint to fetch individual messages with user details and filters.
+    """
+    try:
+        # Extract query parameters
+        user_name = request.args.get('user_name', type=str)
+        assistant_id = request.args.get('assistant_id', type=str)
+        start_date = request.args.get('start_date', type=str)
+        end_date = request.args.get('end_date', type=str)
+
+        logger.info(f"Received query parameters: {request.args}")
+
+        async with get_session() as session:
+            # Build the base query
+            query = (
+                select(Message, Thread, User)
+                .join(Thread, Message.thread_id == Thread.id)
+                .join(User, Thread.user_id == User.id)
+            )
+
+            # Apply filters
+            if user_name:
+                query = query.filter(User.name.ilike(f"%{user_name}%"))  # Case-insensitive match
+            if assistant_id:
+                query = query.filter(Thread.assistant_id == assistant_id)
+            if start_date:
+                start_date_dt = datetime.fromisoformat(start_date)
+                query = query.filter(Message.created_at >= start_date_dt)
+            if end_date:
+                end_date_dt = datetime.fromisoformat(end_date)
+                query = query.filter(Message.created_at <= end_date_dt)
+
+            logger.info(f"Executing query: {query}")
+            result = await session.execute(query)
+
+            # Fetch results
+            messages = result.fetchall()
+
+        logger.info(f"Fetched messages: {len(messages)}")
+
+        # Build the response
+        conversations = [
+            {
+                "thread_id": message.Thread.thread_id,
+                "user_name": message.User.name or message.User.phone_number,
+                "assistant_id": message.Thread.assistant_id,
+                "message_content": message.Message.message_content,
+                "created_at": message.Message.created_at.isoformat(),
+            }
+            for message in messages
+        ]
+
+        return jsonify({"messages": conversations})
+
+    except SQLAlchemyError as e:
+        logger.error(f"Database error: {e}")
+        return jsonify({"error": "Internal server error"}), 500
+    except Exception as e:
+        logger.error(f"Unexpected error: {e}")
+        return jsonify({"error": "Internal server error"}), 500
