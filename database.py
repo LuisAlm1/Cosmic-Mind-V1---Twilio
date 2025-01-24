@@ -23,6 +23,8 @@ from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 import asyncpg
+from quart import Blueprint, jsonify, request
+from sqlalchemy.future import select
 
 
 
@@ -97,7 +99,7 @@ class Assistant(Base):
     # Relaciones
     threads = relationship("Thread", back_populates="assistant", cascade="all, delete-orphan")
     
-     # Agrega este método
+    # Agrega este método
     def to_dict(self):
         return {
             'id': self.id,
@@ -171,7 +173,7 @@ class Image(Base):
     # Relaciones
     thread = relationship("Thread", back_populates="images")
     
-     # Agrega este método
+    # Agrega este método
     def to_dict(self):
         return {
             'id': self.id,
@@ -210,6 +212,20 @@ class Payment(Base):
             'created_at': self.created_at.isoformat() if self.created_at else None,
             'status': self.status  # Incluir el estado en la representación de dict
         }
+    
+# Función para obtener una sesión asincrónica
+@asynccontextmanager
+async def get_session() -> AsyncSession:
+    async with AsyncSessionLocal() as session:
+        try:
+            yield session
+            await session.commit()
+        except (SQLAlchemyError, asyncpg.exceptions.InterfaceError) as e:
+            if "connection is closed" in str(e):
+                logger.error("Conexión cerrada detectada, reintentando...")
+                await session.rollback()  # Rollback de la sesión
+            logger.error(f"Error en la sesión de la base de datos: {e}")
+            raise
 
 # Configuración de la base de datos y la sesión asincrónica
 DATABASE_URL = f"postgresql+asyncpg://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
@@ -227,21 +243,6 @@ AsyncSessionLocal = sessionmaker(
     autoflush=False,
     autocommit=False,
 )
-
-
-# Función para obtener una sesión asincrónica
-@asynccontextmanager
-async def get_session() -> AsyncSession:
-    async with AsyncSessionLocal() as session:
-        try:
-            yield session
-            await session.commit()
-        except (SQLAlchemyError, asyncpg.exceptions.InterfaceError) as e:
-            if "connection is closed" in str(e):
-                logger.error("Conexión cerrada detectada, reintentando...")
-                await session.rollback()  # Rollback de la sesión
-            logger.error(f"Error en la sesión de la base de datos: {e}")
-            raise
 
 # Función para crear las tablas si no existen
 async def create_tables():
@@ -307,11 +308,6 @@ async def update_user_status(phone_number: str, new_status: str) -> None:
 
 #_________________________Endpoints
 
-from quart import Blueprint, jsonify, request
-from sqlalchemy.future import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from datetime import datetime
-from database import get_session, Thread
 
 # Crear un Blueprint para las rutas de administración
 admin_bp = Blueprint('admin', __name__)
