@@ -137,7 +137,8 @@ def consulta_pago_stripe(plink):
     
     try:
         #Obtener la informacion de la ultima sesion de stripe asociada al payment link
-        payment_link= stripe.checkout.Session.list(plink)["data"]
+        payment_link= stripe.checkout.Session.list(payment_link= plink)
+        payment_link= payment_link["data"]
         ultima_sesion= payment_link[-1]
 
         #Guardar la informaicon de pago de stripe en una variable
@@ -152,13 +153,15 @@ def consulta_pago_stripe(plink):
             devolucion = ultimo_cargo["refunded"]
 
             #Devolver un diccionario con los datos del ultimo cargo
-            return datos.update({
+            datos.update({
                 "pago": pago,
                 "ultimo_cargo": ultimo_cargo,
                 "pagado": pagado,
                 "devolucion": devolucion,
                 'esatus_pago': pago["status"]
             })
+        
+        return datos
 
     except stripe.error.StripeError as e:
         print(f"Error retrieving payment link: {e}")
@@ -184,7 +187,6 @@ def confirm_payment(payment_id, to_number):
             return {"status": 'failed', "payment_confirmation": payment_confirmation}
         else:
             id= pago_posgres[3]
-
         pago_stripe= consulta_pago_stripe(id)
 
         #Si el estatus de pagado en pago stripe es verdadero y el estatus de devolucion es falso actualizar el estatus y payment confirmation
