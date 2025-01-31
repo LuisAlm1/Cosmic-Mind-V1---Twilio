@@ -203,7 +203,12 @@ def confirm_payment(payment_id, to_number):
 
         #Actualizar el estatus de pago en postgres si son diferentes
         if pago_posgres[8] != estatus_posgres:
-            update(Payment).where(Payment.payment_id == payment_id).values(status=estatus_posgres)
+            consulta= update(Payment).where(Payment.payment_id == payment_id).values(status=estatus_posgres)
+
+            #Utilizar el engine para realizar la consulta
+            with engine.connect() as connection:
+                resultado= connection.execute(consulta)
+                connection.commit()
             #Agregar mensaje a todas las partes para enterado de cambio en el estatus de pago
 
         #Devolver un mensaje de problema con el pago en cualquier otro escenario
