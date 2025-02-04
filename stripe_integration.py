@@ -6,8 +6,9 @@ from dotenv import load_dotenv
 import asyncio
 import json
 from database import get_session, Payment, User, UserStatus
-from sqlalchemy import select
+from sqlalchemy import select, update, create_engine
 from decimal import Decimal
+from flask import session
 
 # Cargar las variables de entorno desde un archivo .env
 load_dotenv()
@@ -15,6 +16,12 @@ load_dotenv()
 # Configurar la clave secreta de Stripe
 STRIPE_API_KEY = os.getenv("STRIPE_SECRET_KEY")
 stripe.api_key = STRIPE_API_KEY
+from sqlalchemy import create_engine
+
+#Crear el engine para las consultas
+engine = create_engine(f'postgresql+psycopg2://{os.getenv("DB_USER")}:{os.getenv("DB_PASSWORD")}\
+@{os.getenv("DB_HOST")}:{os.getenv("DB_PORT")}/{os.getenv("DB_NAME")}')
+
 
 async def create_payment_link(
     amount,
@@ -103,13 +110,117 @@ async def create_payment_link(
         return {"status": "failed", "error": str(e)}
     except Exception as ex:
         return {"status": "failed", "error": str(ex)}
+    
+#consulta en base de datos y confirmacion a traves de stripe mismos status
+def consulta_pago_postgres(payment_id):
+    #Consultar el estado de pago en la base de datos
+    consulta= select(Payment).where(Payment.payment_id == payment_id)
 
-def confirm_payment(payment_confirmation, to_number):
+    #Utilizar el engine para realizar la consulta
+    with engine.connect() as connection:
+        resultado= connection.execute(consulta)
+        objeto_pago= resultado.fetchone()
+
+    return objeto_pago
+
+#Consultar el estado de pago en stripe
+def consulta_pago_stripe(plink):
+    #Guardar en variables los datos por defecto para ultimo cargo, pagado y devolucion
+    datos= {'pago': {},
+            'ultimo_cargo' : {},
+            'payment_link': {},
+            'pagado': False,
+            'devolucion' : False,
+            'esatus_pago': "No status",
+            'error': False,
+            'mensaje_error': ""}
+    
+    try:
+        #Obtener la informacion de la ultima sesion de stripe asociada al payment link
+        payment_link= stripe.checkout.Session.list(payment_link= plink)
+        payment_link= payment_link["data"]
+        ultima_sesion= payment_link[-1]
+
+        #Guardar la informaicon de pago de stripe en una variable
+        pago = stripe.PaymentIntent.retrieve(ultima_sesion["payment_intent"])
+
+        #Si el estatus de la variable pago es succeded consultar el estatus del ultimo cargo
+        if pago["status"] == "succeeded":
+            ultimo_cargo = stripe.Charge.retrieve(pago["latest_charge"])
+
+            #Actualizar las variables de pagado y devolucion
+            pagado= ultimo_cargo["paid"]
+            devolucion = ultimo_cargo["refunded"]
+
+            #Devolver un diccionario con los datos del ultimo cargo
+            datos.update({
+                "pago": pago,
+                "ultimo_cargo": ultimo_cargo,
+                "pagado": pagado,
+                "devolucion": devolucion,
+                'esatus_pago': pago["status"]
+            })
+        
+        return datos
+
+    except stripe.error.StripeError as e:
+        print(f"Error retrieving payment link: {e}")
+        #Actualizar los datos con el error
+        datos.update({
+            "error": True,
+            "mensaje_error": str(e)
+        })
+        #Devolver el conjunto de datos al usuario
+        return datos
+
+def confirm_payment(payment_id, to_number):
     """
     Confirma el pago
     """
     try:
-        return {"status": "success", "payment_confirmation": payment_confirmation}
+        #Realizar la consulta en base de datos para obtener el objeto de pago
+        pago_posgres= consulta_pago_postgres(payment_id)
+
+        #Utilizando el objeto de pago y su id consultamos en stripe el estatus actual de pago
+        payment_confirmation= "No existe registro del pago en nuestro sistema."
+        if pago_posgres is None:
+            return {"status": 'failed', "payment_confirmation": payment_confirmation}
+        else:
+            id= pago_posgres[3]
+        pago_stripe= consulta_pago_stripe(id)
+
+        #Si el estatus de pagado en pago stripe es verdadero y el estatus de devolucion es falso actualizar el estatus y payment confirmation
+        if pago_stripe["pagado"] == True and pago_stripe["devolucion"] == False:
+            estatus= "success"
+            estatus_posgres= "paid"
+            payment_confirmation = "Pago confirmado"
+        
+        #Si el estatus de devolucion es verdadero actualizar el estatus y payment confirmation
+        elif pago_stripe["devolucion"] == True:
+            estatus= "refunded"
+            estatus_posgres= "refunded"
+            payment_confirmation = "Pago reembolsado"
+
+        #Actualizar el estatus de pago en postgres si son diferentes
+        if pago_posgres[8] != estatus_posgres:
+            consulta= update(Payment).where(Payment.payment_id == payment_id).values(status=estatus_posgres)
+
+            #Utilizar el engine para realizar la consulta
+            with engine.connect() as connection:
+                resultado= connection.execute(consulta)
+                connection.commit()
+            #Agregar mensaje a todas las partes para enterado de cambio en el estatus de pago
+
+        #Devolver un mensaje de problema con el pago en cualquier otro escenario
+        else:
+            print(f"Problema con el pago: id: {payment_id}, estatus posgres {estatus_posgres}, estatus_stripe {pago_stripe["estatus_pago"]}")
+            estatus= "failed"
+            payment_confirmation = "Existe un problema para verificar tu pago, se ha notificado al equipo de sistemas para su revision, recibiras mas informacion por este medio"
+
+        print(estatus, payment_confirmation)
+        return {"status": estatus, "payment_confirmation": payment_confirmation}
+    
+
     except stripe.error.StripeError as e:
         print(f"Error retrieving payment link: {e}")
         return {"status": "failed", "error": str(e)}

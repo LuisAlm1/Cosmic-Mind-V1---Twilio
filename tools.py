@@ -120,7 +120,7 @@ function_map = {
     "imaginar_una_escena": imaginar_una_escena,
     "create_feedback": create_feedback,
     "guardar_datos": guardar_datos,
-     # Funciones developer
+    # Funciones developer
     "buscar_archivos_y_carpetas_async": buscar_archivos_y_carpetas_async,
     "leer_archivo_async": leer_archivo_async,
     "crear_archivo_o_carpeta_async": crear_archivo_o_carpeta_async,

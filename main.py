@@ -774,7 +774,7 @@ async def stripe_webhook():
                         # ----------------------------
                         # Send a message to the assistant
                         # ----------------------------
-                        content='Corre la funcion payment_confirmation con los parametros: payment_confirmation:Pago confirmado'
+                        content=f'Corre la funcion confirm_payment con el parametro: {payment_link_id}'
                         if thread_id:
                             try:
                                 response=await send_to_assistant(
