@@ -213,7 +213,7 @@ def confirm_payment(payment_id, to_number):
 
         #Devolver un mensaje de problema con el pago en cualquier otro escenario
         else:
-            print(f"Problema con el pago: id: {payment_id}, estatus posgres {estatus_posgres}, estatus_stripe {pago_stripe["estatus_pago"]}")
+            print(f"Problema con el pago: id: {payment_id}, estatus posgres {estatus_posgres}, estatus_stripe {pago_stripe['estatus_pago']}")
             estatus= "failed"
             payment_confirmation = "Existe un problema para verificar tu pago, se ha notificado al equipo de sistemas para su revision, recibiras mas informacion por este medio"
 
