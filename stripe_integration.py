@@ -23,6 +23,15 @@ engine = create_engine(f'postgresql+psycopg2://{os.getenv("DB_USER")}:{os.getenv
 @{os.getenv("DB_HOST")}:{os.getenv("DB_PORT")}/{os.getenv("DB_NAME")}')
 
 
+import stripe
+import asyncio
+from decimal import Decimal
+from sqlalchemy.future import select
+from your_database_module import get_session  # Asegúrate de importar tu sesión de base de datos
+from your_models import User, Payment, UserStatus  # Asegúrate de importar los modelos adecuados
+
+stripe.api_key = "tu_clave_secreta_de_stripe"
+
 async def create_payment_link(
     amount,
     currency,
@@ -80,7 +89,14 @@ async def create_payment_link(
         payment_link = await asyncio.to_thread(
             stripe.PaymentLink.create,
             line_items=[{"price": price.id, "quantity": 1}],
-            metadata=metadata or {}
+            metadata=metadata or {},
+            after_completion={
+                "type": "redirect",
+                "redirect": {
+                    "url": "https://calaita.mx/pago/exito"
+                }
+            },
+            cancel_url="https://calaita.mx/pago/cancelado"
         )
 
         link_id = payment_link.id
@@ -110,6 +126,8 @@ async def create_payment_link(
         return {"status": "failed", "error": str(e)}
     except Exception as ex:
         return {"status": "failed", "error": str(ex)}
+
+
     
 #consulta en base de datos y confirmacion a traves de stripe mismos status
 def consulta_pago_postgres(payment_id):
