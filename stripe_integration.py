@@ -22,16 +22,6 @@ from sqlalchemy import create_engine
 engine = create_engine(f'postgresql+psycopg2://{os.getenv("DB_USER")}:{os.getenv("DB_PASSWORD")}\
 @{os.getenv("DB_HOST")}:{os.getenv("DB_PORT")}/{os.getenv("DB_NAME")}')
 
-
-import stripe
-import asyncio
-from decimal import Decimal
-from sqlalchemy.future import select
-from your_database_module import get_session  # Asegúrate de importar tu sesión de base de datos
-from your_models import User, Payment, UserStatus  # Asegúrate de importar los modelos adecuados
-
-stripe.api_key = "tu_clave_secreta_de_stripe"
-
 async def create_payment_link(
     amount,
     currency,
