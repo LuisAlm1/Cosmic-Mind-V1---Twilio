@@ -212,6 +212,177 @@ class Payment(Base):
             'created_at': self.created_at.isoformat() if self.created_at else None,
             'status': self.status  # Incluir el estado en la representación de dict
         }
+
+class Lead(Base):
+    __tablename__ = "leads"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    nombre_negocio = Column(String, nullable=False)
+    tipo_negocio = Column(String, default="Sin especificar")
+    descripcion = Column(Text, nullable=True)
+    telefono = Column(String, nullable=False)
+    email = Column(String, nullable=True)
+    fecha_creacion = Column(DateTime, default=datetime.utcnow)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'nombre_negocio': self.nombre_negocio,
+            'tipo_negocio': self.tipo_negocio,
+            'descripcion': self.descripcion,
+            'telefono': self.telefono,
+            'email': self.email,
+            'fecha_creacion': self.fecha_creacion.isoformat() if self.fecha_creacion else None
+        }
+
+class Patient(Base):
+    __tablename__ = "patients"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String, nullable=False)
+    phone = Column(String, nullable=True)
+    email = Column(String, nullable=True)
+    address = Column(String, nullable=True)
+    medical_history = Column(Text, nullable=True)  # JSON stored as text
+    date_created = Column(DateTime, default=datetime.utcnow)
+
+    # Relaciones
+    appointments = relationship("Appointment", back_populates="patient", cascade="all, delete-orphan")
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'name': self.name,
+            'phone': self.phone,
+            'email': self.email,
+            'address': self.address,
+            'medical_history': self.medical_history,
+            'date_created': self.date_created.isoformat() if self.date_created else None
+        }
+
+class Staff(Base):
+    __tablename__ = "staff"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String, nullable=False)
+    role = Column(String, nullable=False)
+    phone = Column(String, nullable=True)
+    email = Column(String, nullable=True)
+    schedule = Column(Text, nullable=True)  # JSON stored as text
+    date_created = Column(DateTime, default=datetime.utcnow)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'name': self.name,
+            'role': self.role,
+            'phone': self.phone,
+            'email': self.email,
+            'schedule': self.schedule,
+            'date_created': self.date_created.isoformat() if self.date_created else None
+        }
+
+class Appointment(Base):
+    __tablename__ = "appointments"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    patient_id = Column(Integer, ForeignKey('patients.id'), nullable=False)
+    staff_id = Column(Integer, ForeignKey('staff.id'), nullable=True)
+    appointment_datetime = Column(DateTime, nullable=False)
+    status = Column(String, default="scheduled")
+    notes = Column(Text, nullable=True)
+    date_created = Column(DateTime, default=datetime.utcnow)
+
+    # Relaciones
+    patient = relationship("Patient", back_populates="appointments")
+    staff = relationship("Staff")
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'patient_id': self.patient_id,
+            'staff_id': self.staff_id,
+            'appointment_datetime': self.appointment_datetime.isoformat() if self.appointment_datetime else None,
+            'status': self.status,
+            'notes': self.notes,
+            'date_created': self.date_created.isoformat() if self.date_created else None
+        }
+
+class Inventory(Base):
+    __tablename__ = "inventory"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String, nullable=False, unique=True)
+    quantity = Column(Integer, nullable=False, default=0)
+    threshold = Column(Integer, nullable=False, default=10)
+    date_created = Column(DateTime, default=datetime.utcnow)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'name': self.name,
+            'quantity': self.quantity,
+            'threshold': self.threshold,
+            'date_created': self.date_created.isoformat() if self.date_created else None
+        }
+
+class Financial(Base):
+    __tablename__ = "financials"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    transaction_type = Column(String, nullable=False)  # income/expense
+    amount = Column(Integer, nullable=False)
+    description = Column(Text, nullable=True)
+    date_created = Column(DateTime, default=datetime.utcnow)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'transaction_type': self.transaction_type,
+            'amount': self.amount,
+            'description': self.description,
+            'date_created': self.date_created.isoformat() if self.date_created else None
+        }
+
+class Feedback(Base):
+    __tablename__ = "feedback"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_phone = Column(String, nullable=True)
+    rating = Column(Integer, nullable=True)
+    comments = Column(Text, nullable=True)
+    date_created = Column(DateTime, default=datetime.utcnow)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'user_phone': self.user_phone,
+            'rating': self.rating,
+            'comments': self.comments,
+            'date_created': self.date_created.isoformat() if self.date_created else None
+        }
+
+class Tour(Base):
+    __tablename__ = "tours"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    title = Column(String, nullable=False)
+    description = Column(Text, nullable=True)
+    location = Column(String, nullable=True)
+    date = Column(DateTime, nullable=True)
+    data = Column(Text, nullable=True)  # JSON stored as text
+    date_created = Column(DateTime, default=datetime.utcnow)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'title': self.title,
+            'description': self.description,
+            'location': self.location,
+            'date': self.date.isoformat() if self.date else None,
+            'data': self.data,
+            'date_created': self.date_created.isoformat() if self.date_created else None
+        }
     
 # Función para obtener una sesión asincrónica
 @asynccontextmanager
