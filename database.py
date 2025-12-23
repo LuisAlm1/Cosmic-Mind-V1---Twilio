@@ -76,7 +76,6 @@ class User(Base):
 
     # Relaciones
     conversations = relationship("Conversation", back_populates="user", cascade="all, delete-orphan")
-    threads = conversations  # Alias para compatibilidad
     payments = relationship("Payment", back_populates="user", cascade="all, delete-orphan")
 
     # Método to_dict para User
@@ -98,7 +97,8 @@ class Assistant(Base):
     assistant_name = Column(String, nullable=False)
 
     # Relaciones
-    threads = relationship("Thread", back_populates="assistant", cascade="all, delete-orphan")
+    # Comentado: no hay tabla conversations que tenga FK a assistants
+    # threads = relationship("Conversation", back_populates="assistant", cascade="all, delete-orphan")
     
     # Agrega este método
     def to_dict(self):
