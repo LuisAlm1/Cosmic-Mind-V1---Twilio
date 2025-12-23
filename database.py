@@ -18,6 +18,7 @@ from sqlalchemy import (
     DateTime,
     Enum as SqlEnum,
     select,
+    text,
 )
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
@@ -73,8 +74,8 @@ class User(Base):
     email = Column(String, unique=True, nullable=True)  # Opcional
     name = Column(String, nullable=True)  # Opcional
     created_at = Column(DateTime, default=datetime.utcnow)
-    status = Column(SqlEnum(UserStatus, name="userstatus", create_type=True, postgresql_enum=True), 
-                    default=UserStatus.LEAD, 
+    status = Column(SqlEnum(UserStatus, name="userstatus", create_type=False),
+                    default=UserStatus.LEAD,
                     nullable=False)
 
     # Relaciones
@@ -443,6 +444,16 @@ AsyncSessionLocal = sessionmaker(
 async def create_tables():
     try:
         async with engine.begin() as conn:
+            # Primero, verificar y crear el tipo enum si no existe
+            await conn.execute(text("""
+                DO $$ BEGIN
+                    CREATE TYPE userstatus AS ENUM ('LEAD', 'INTERESTED', 'PAID_CUSTOMER');
+                EXCEPTION
+                    WHEN duplicate_object THEN null;
+                END $$;
+            """))
+
+            # Luego crear todas las tablas
             await conn.run_sync(Base.metadata.create_all)
         logger.info(f"Tablas creadas exitosamente en '{DB_NAME}'.")
     except SQLAlchemyError as e:
