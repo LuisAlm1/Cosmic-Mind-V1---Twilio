@@ -38,7 +38,10 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # Cargar variables de entorno desde el archivo .env
-load_dotenv(dotenv_path="/root/CosmicMind-externo/.env")
+# Usar ruta relativa al directorio actual
+import pathlib
+_current_dir = pathlib.Path(__file__).parent
+load_dotenv(dotenv_path=_current_dir / ".env")
 
 # Información de conexión a la base de datos con validación
 DB_NAME = os.getenv("DB_NAME")
