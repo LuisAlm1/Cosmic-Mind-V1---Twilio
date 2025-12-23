@@ -19,7 +19,7 @@ from flask import Flask
 from sqlalchemy.exc import IntegrityError
 from routes import routes_bp
 import json
-from database import get_session, Payment, User, UserStatus, Conversation
+from database import get_session, Payment, User, UserStatus, Conversation, create_tables
 from sqlalchemy import select
 # Importa el Blueprint o la ruta desde database.py
 from database import admin_bp
@@ -112,6 +112,15 @@ async def delete_conversation(conversation_id):
 
 @app.before_serving
 async def startup():
+    """Inicializa la aplicación y crea las tablas de la base de datos si no existen."""
+    try:
+        app.logger.info("Inicializando base de datos...")
+        await create_tables()
+        app.logger.info("Base de datos inicializada correctamente.")
+    except Exception as e:
+        app.logger.error(f"Error al inicializar la base de datos: {e}")
+        raise
+
     app.logger.info("Aplicación iniciada. Usando Responses API con conversation_id.")
 
 async def get_or_create_conversation(user_id, from_number, UserName=None):
