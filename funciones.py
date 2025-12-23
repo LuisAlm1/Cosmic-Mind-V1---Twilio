@@ -10,10 +10,22 @@ import logging
 import asyncio
 from dotenv import load_dotenv
 from twilio.rest import Client as TwilioClient
-from pymongo import MongoClient
-from bson.objectid import ObjectId
 from datetime import datetime, timedelta
-from database import get_session, Thread
+from database import (
+    get_session,
+    Thread,
+    Lead,
+    Patient,
+    Staff,
+    Appointment,
+    Inventory,
+    Financial,
+    Feedback,
+    Tour,
+    Payment
+)
+from sqlalchemy.future import select
+from sqlalchemy.exc import SQLAlchemyError
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from messaging import send_whatsapp_message
@@ -65,14 +77,6 @@ headers = {"Authorization": f"Bearer {HUGGINGFACE_API_TOKEN}"}
 twilio_account_sid = os.getenv("TWILIO_ACCOUNT_SID")
 twilio_auth_token = os.getenv("TWILIO_AUTH_TOKEN")
 twilio_client = TwilioClient(twilio_account_sid, twilio_auth_token)
-
-# Conexión a MongoDB
-mongo_client = MongoClient(os.getenv("MONGODB_URI"))
-db = mongo_client.get_database("CosmicMind")  # Esto debe coincidir con tu URI
-leads_collection = db.leads  # Asegúrate de que esta colección exista
-payments_collection = db.get_collection("payments")  # Crear o usar la colección `payments
-feedback_collection = db.get_collection("feedback")  # Crear o usar la colección `payments`
-tours_collection = db.get_collection("tours")  # Asegúrate de que exista la colección 'tours' en tu base de datos.
 
 
 
@@ -323,66 +327,92 @@ def list_multimedia_files():
         logging.error(f"Error al listar archivos multimedia: {e}")
         return {"success": False, "message": str(e)}
 
-# Funciones para manejar leads en MongoDB
-def create_lead(name, phone, conversation_summary, email):
-    """Crea un nuevo lead en la colección 'leads'."""
-    lead = {
-        "nombre_negocio": name,
-        "tipo_negocio": "Sin especificar",
-        "descripcion": conversation_summary,
-        "datos_contacto": {
-            "telefono": phone,
-            "email": email,
-        },
-        "fecha_creacion": datetime.now()
-    }
-    
-    result = leads_collection.insert_one(lead)
-    return str(result.inserted_id) if result.acknowledged else None
+# Funciones para manejar leads en SQL
+async def create_lead(name, phone, conversation_summary, email):
+    """Crea un nuevo lead en la tabla 'leads'."""
+    async with get_session() as session:
+        try:
+            new_lead = Lead(
+                nombre_negocio=name,
+                tipo_negocio="Sin especificar",
+                descripcion=conversation_summary,
+                telefono=phone,
+                email=email
+            )
+            session.add(new_lead)
+            await session.commit()
+            return new_lead.id
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error creating lead: {e}")
+            return None
 
-def update_lead(lead_id, name=None, phone=None, conversation_summary=None, email=None):
+async def update_lead(lead_id, name=None, phone=None, conversation_summary=None, email=None):
     """Actualiza los campos de un lead por su ID."""
-    fields_to_update = {}
-    
-    if name:
-        fields_to_update["nombre_negocio"] = name
-    if phone:
-        fields_to_update["datos_contacto.telefono"] = phone
-    if conversation_summary:
-        fields_to_update["descripcion"] = conversation_summary
-    if email:
-        fields_to_update["datos_contacto.email"] = email
+    async with get_session() as session:
+        try:
+            result = await session.execute(select(Lead).filter_by(id=lead_id))
+            lead = result.scalar_one_or_none()
 
-    if not fields_to_update:
-        return {"error": "No hay campos para actualizar"}
+            if not lead:
+                return {"status": "failed", "error": "Lead not found"}
 
-    result = leads_collection.update_one(
-        {"_id": ObjectId(lead_id)},
-        {"$set": fields_to_update}
-    )
-    
-    return {"status": "success"} if result.modified_count > 0 else {"status": "failed"}
+            if name:
+                lead.nombre_negocio = name
+            if phone:
+                lead.telefono = phone
+            if conversation_summary:
+                lead.descripcion = conversation_summary
+            if email:
+                lead.email = email
 
-def delete_lead(lead_id):
+            await session.commit()
+            return {"status": "success"}
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error updating lead: {e}")
+            return {"status": "failed"}
+
+async def delete_lead(lead_id):
     """Elimina un lead por su ID."""
-    result = leads_collection.delete_one({"_id": ObjectId(lead_id)})
-    return {"status": "success"} if result.deleted_count > 0 else {"status": "failed"}
+    async with get_session() as session:
+        try:
+            result = await session.execute(select(Lead).filter_by(id=lead_id))
+            lead = result.scalar_one_or_none()
 
-def search_lead(name=None, phone=None, email=None, tipo_negocio=None):
+            if not lead:
+                return {"status": "failed"}
+
+            await session.delete(lead)
+            await session.commit()
+            return {"status": "success"}
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error deleting lead: {e}")
+            return {"status": "failed"}
+
+async def search_lead(name=None, phone=None, email=None, tipo_negocio=None):
     """Busca leads utilizando filtros."""
-    query = {}
-    
-    if name:
-        query["nombre_negocio"] = {"$regex": name, "$options": "i"}
-    if phone:
-        query["datos_contacto.telefono"] = {"$regex": phone, "$options": "i"}
-    if email:
-        query["datos_contacto.email"] = {"$regex": email, "$options": "i"}
-    if tipo_negocio:
-        query["tipo_negocio"] = {"$regex": tipo_negocio, "$options": "i"}
-    
-    leads = leads_collection.find(query).limit(10)
-    return list(leads)
+    async with get_session() as session:
+        try:
+            query = select(Lead)
+
+            if name:
+                query = query.filter(Lead.nombre_negocio.ilike(f"%{name}%"))
+            if phone:
+                query = query.filter(Lead.telefono.ilike(f"%{phone}%"))
+            if email:
+                query = query.filter(Lead.email.ilike(f"%{email}%"))
+            if tipo_negocio:
+                query = query.filter(Lead.tipo_negocio.ilike(f"%{tipo_negocio}%"))
+
+            query = query.limit(10)
+            result = await session.execute(query)
+            leads = result.scalars().all()
+            return [lead.to_dict() for lead in leads]
+        except SQLAlchemyError as e:
+            logger.error(f"Error searching leads: {e}")
+            return []
 
 # In tools.py or funciones.py
 def list_images_in_public():
@@ -434,35 +464,45 @@ async def schedule_whatsapp_message(to_number: str, message: str, delay_seconds:
 
  #--------------------------------------------------------------------------------Dentista-------------------------------
 
- # Conexión a nuevas colecciones en MongoDB
-patients_collection = db.patients
-appointments_collection = db.appointments
-staff_collection = db.staff
-inventory_collection = db.inventory
-financials_collection = db.financials
-
 
 
 # Funciones para manejar pacientes
-def create_patient(name, contact_info, medical_history=None):
-    """Crea un nuevo paciente en la colección 'patients'."""
-    patient = {
-        "name": name,
-        "contact_info": contact_info,  # Diccionario con teléfono, email, dirección
-        "medical_history": medical_history or [],  # Lista de registros médicos
-        "date_created": datetime.now()
-    }
-    result = patients_collection.insert_one(patient)
-    return str(result.inserted_id) if result.acknowledged else None
+async def create_patient(name, contact_info, medical_history=None):
+    """Crea un nuevo paciente en la tabla 'patients'."""
+    async with get_session() as session:
+        try:
+            import json
+            new_patient = Patient(
+                name=name,
+                phone=contact_info.get('phone'),
+                email=contact_info.get('email'),
+                address=contact_info.get('address'),
+                medical_history=json.dumps(medical_history or [])
+            )
+            session.add(new_patient)
+            await session.commit()
+            return new_patient.id
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error creating patient: {e}")
+            return None
 
-def find_patient_by_name(name):
+async def find_patient_by_name(name):
     """Busca pacientes por nombre."""
-    patients = list(patients_collection.find({"name": {"$regex": f"^{name}$", "$options": "i"}}))
-    return patients
+    async with get_session() as session:
+        try:
+            result = await session.execute(
+                select(Patient).filter(Patient.name.ilike(f"{name}"))
+            )
+            patients = result.scalars().all()
+            return [p.to_dict() for p in patients]
+        except SQLAlchemyError as e:
+            logger.error(f"Error finding patient: {e}")
+            return []
 
-def get_unique_patient(name):
+async def get_unique_patient(name):
     """Obtiene un paciente único por nombre. Si hay múltiples, devuelve un error."""
-    patients = find_patient_by_name(name)
+    patients = await find_patient_by_name(name)
     if len(patients) == 1:
         return patients[0]
     elif len(patients) > 1:
@@ -470,50 +510,90 @@ def get_unique_patient(name):
     else:
         return {"error": "no_match"}
 
-def update_patient(name, updates):
+async def update_patient(name, updates):
     """Actualiza los campos de un paciente por su nombre."""
-    patient = get_unique_patient(name)
+    patient = await get_unique_patient(name)
     if "error" in patient:
         return {"status": "failed", "message": "No se pudo identificar al paciente."}
-    result = patients_collection.update_one(
-        {"_id": patient["_id"]},
-        {"$set": updates}
-    )
-    return {"status": "success"} if result.modified_count > 0 else {"status": "failed"}
 
-def delete_patient(name):
+    async with get_session() as session:
+        try:
+            result = await session.execute(select(Patient).filter_by(id=patient['id']))
+            db_patient = result.scalar_one_or_none()
+            if not db_patient:
+                return {"status": "failed"}
+
+            for key, value in updates.items():
+                if hasattr(db_patient, key):
+                    setattr(db_patient, key, value)
+
+            await session.commit()
+            return {"status": "success"}
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error updating patient: {e}")
+            return {"status": "failed"}
+
+async def delete_patient(name):
     """Elimina un paciente por su nombre."""
-    patient = get_unique_patient(name)
+    patient = await get_unique_patient(name)
     if "error" in patient:
         return {"status": "failed", "message": "No se pudo identificar al paciente."}
-    result = patients_collection.delete_one({"_id": patient["_id"]})
-    return {"status": "success"} if result.deleted_count > 0 else {"status": "failed"}
+
+    async with get_session() as session:
+        try:
+            result = await session.execute(select(Patient).filter_by(id=patient['id']))
+            db_patient = result.scalar_one_or_none()
+            if not db_patient:
+                return {"status": "failed"}
+
+            await session.delete(db_patient)
+            await session.commit()
+            return {"status": "success"}
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error deleting patient: {e}")
+            return {"status": "failed"}
 
 # Funciones para manejar el personal (doctores y empleados)
 
-def create_staff_member(name, role, contact_info, schedule):
-    """Crea un nuevo miembro del personal en la colección 'staff'."""
-    staff_member = {
-        "name": name,
-        "role": role,
-        "contact_info": contact_info,  # Diccionario con teléfono, email, dirección
-        "schedule": schedule,          # Horario de trabajo
-        "date_created": datetime.now()
-    }
-    result = staff_collection.insert_one(staff_member)
-    return str(result.inserted_id) if result.acknowledged else None
+async def create_staff_member(name, role, contact_info, schedule):
+    """Crea un nuevo miembro del personal en la tabla 'staff'."""
+    async with get_session() as session:
+        try:
+            import json
+            new_staff = Staff(
+                name=name,
+                role=role,
+                phone=contact_info.get('phone'),
+                email=contact_info.get('email'),
+                schedule=json.dumps(schedule)
+            )
+            session.add(new_staff)
+            await session.commit()
+            return new_staff.id
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error creating staff member: {e}")
+            return None
 
-def find_staff_member_by_name(name, role=None):
+async def find_staff_member_by_name(name, role=None):
     """Busca miembros del personal por nombre y rol (opcional)."""
-    query = {"name": {"$regex": f"^{name}$", "$options": "i"}}
-    if role:
-        query["role"] = {"$regex": f"^{role}$", "$options": "i"}
-    staff_members = list(staff_collection.find(query))
-    return staff_members
+    async with get_session() as session:
+        try:
+            query = select(Staff).filter(Staff.name.ilike(f"{name}"))
+            if role:
+                query = query.filter(Staff.role.ilike(f"{role}"))
+            result = await session.execute(query)
+            staff_members = result.scalars().all()
+            return [s.to_dict() for s in staff_members]
+        except SQLAlchemyError as e:
+            logger.error(f"Error finding staff member: {e}")
+            return []
 
-def get_unique_staff_member(name, role=None):
+async def get_unique_staff_member(name, role=None):
     """Obtiene un miembro del personal único por nombre y rol (opcional). Si hay múltiples, devuelve un error."""
-    staff_members = find_staff_member_by_name(name, role)
+    staff_members = await find_staff_member_by_name(name, role)
     if len(staff_members) == 1:
         return staff_members[0]
     elif len(staff_members) > 1:
@@ -521,214 +601,374 @@ def get_unique_staff_member(name, role=None):
     else:
         return {"error": "no_match"}
 
-def update_staff_member(name, updates, role=None):
+async def update_staff_member(name, updates, role=None):
     """Actualiza los campos de un miembro del personal por su nombre y rol (opcional)."""
-    staff_member = get_unique_staff_member(name, role)
+    staff_member = await get_unique_staff_member(name, role)
     if "error" in staff_member:
         return {"status": "failed", "message": "No se pudo identificar al miembro del personal."}
-    result = staff_collection.update_one(
-        {"_id": staff_member["_id"]},
-        {"$set": updates}
-    )
-    return {"status": "success"} if result.modified_count > 0 else {"status": "failed"}
 
-def delete_staff_member(name, role=None):
+    async with get_session() as session:
+        try:
+            result = await session.execute(select(Staff).filter_by(id=staff_member['id']))
+            db_staff = result.scalar_one_or_none()
+            if not db_staff:
+                return {"status": "failed"}
+
+            for key, value in updates.items():
+                if hasattr(db_staff, key):
+                    setattr(db_staff, key, value)
+
+            await session.commit()
+            return {"status": "success"}
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error updating staff member: {e}")
+            return {"status": "failed"}
+
+async def delete_staff_member(name, role=None):
     """Elimina un miembro del personal por su nombre y rol (opcional)."""
-    staff_member = get_unique_staff_member(name, role)
+    staff_member = await get_unique_staff_member(name, role)
     if "error" in staff_member:
         return {"status": "failed", "message": "No se pudo identificar al miembro del personal."}
-    result = staff_collection.delete_one({"_id": staff_member["_id"]})
-    return {"status": "success"} if result.deleted_count > 0 else {"status": "failed"}
 
-def get_unique_doctor(name):
+    async with get_session() as session:
+        try:
+            result = await session.execute(select(Staff).filter_by(id=staff_member['id']))
+            db_staff = result.scalar_one_or_none()
+            if not db_staff:
+                return {"status": "failed"}
+
+            await session.delete(db_staff)
+            await session.commit()
+            return {"status": "success"}
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error deleting staff member: {e}")
+            return {"status": "failed"}
+
+async def get_unique_doctor(name):
     """Obtiene un doctor único por nombre. Si hay múltiples, devuelve un error."""
-    return get_unique_staff_member(name, role="Doctor")
+    return await get_unique_staff_member(name, role="Doctor")
 
 
 # Funciones para manejar citas
-def create_appointment(patient_name, doctor_name, appointment_datetime, reason):
+async def create_appointment(patient_name, doctor_name, appointment_datetime, reason):
     """Programa una nueva cita para un paciente."""
-    patient = get_unique_patient(patient_name)
+    patient = await get_unique_patient(patient_name)
     if "error" in patient:
         return {"status": "failed", "message": "No se pudo identificar al paciente."}
 
-    doctor = get_unique_doctor(doctor_name)
+    doctor = await get_unique_doctor(doctor_name)
     if "error" in doctor:
         return {"status": "failed", "message": "No se pudo identificar al doctor."}
 
     # Verificar disponibilidad del doctor en la fecha y hora solicitadas
-    if not is_doctor_available(doctor["_id"], appointment_datetime):
+    available = await is_doctor_available(doctor["id"], appointment_datetime)
+    if not available:
         return {"status": "failed", "message": "El doctor no está disponible en ese horario."}
 
-    appointment = {
-        "patient_id": patient["_id"],
-        "doctor_id": doctor["_id"],
-        "appointment_datetime": appointment_datetime,
-        "reason": reason,
-        "status": "scheduled",
-        "date_created": datetime.now()
-    }
-    result = appointments_collection.insert_one(appointment)
-    return {"status": "success", "appointment_id": str(result.inserted_id)} if result.acknowledged else {"status": "failed"}
+    async with get_session() as session:
+        try:
+            new_appointment = Appointment(
+                patient_id=patient["id"],
+                staff_id=doctor["id"],
+                appointment_datetime=appointment_datetime,
+                notes=reason,
+                status="scheduled"
+            )
+            session.add(new_appointment)
+            await session.commit()
+            return {"status": "success", "appointment_id": new_appointment.id}
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error creating appointment: {e}")
+            return {"status": "failed"}
 
-def is_doctor_available(doctor_id, appointment_datetime):
+async def is_doctor_available(doctor_id, appointment_datetime):
     """Verifica si el doctor está disponible en una fecha y hora específicas."""
-    existing_appointment = appointments_collection.find_one({
-        "doctor_id": doctor_id,
-        "appointment_datetime": appointment_datetime,
-        "status": "scheduled"
-    })
-    return existing_appointment is None
+    async with get_session() as session:
+        try:
+            result = await session.execute(
+                select(Appointment).filter(
+                    Appointment.staff_id == doctor_id,
+                    Appointment.appointment_datetime == appointment_datetime,
+                    Appointment.status == "scheduled"
+                )
+            )
+            existing_appointment = result.scalar_one_or_none()
+            return existing_appointment is None
+        except SQLAlchemyError as e:
+            logger.error(f"Error checking doctor availability: {e}")
+            return False
 
-def update_appointment(patient_name, appointment_datetime, updates):
+async def update_appointment(patient_name, appointment_datetime, updates):
     """Actualiza una cita existente."""
-    patient = get_unique_patient(patient_name)
+    patient = await get_unique_patient(patient_name)
     if "error" in patient:
         return {"status": "failed", "message": "No se pudo identificar al paciente."}
 
-    appointment = appointments_collection.find_one({
-        "patient_id": patient["_id"],
-        "appointment_datetime": appointment_datetime
-    })
-    if not appointment:
-        return {"status": "failed", "message": "No se encontró la cita especificada."}
+    async with get_session() as session:
+        try:
+            result = await session.execute(
+                select(Appointment).filter(
+                    Appointment.patient_id == patient["id"],
+                    Appointment.appointment_datetime == appointment_datetime
+                )
+            )
+            appointment = result.scalar_one_or_none()
+            if not appointment:
+                return {"status": "failed", "message": "No se encontró la cita especificada."}
 
-    result = appointments_collection.update_one(
-        {"_id": appointment["_id"]},
-        {"$set": updates}
-    )
-    return {"status": "success"} if result.modified_count > 0 else {"status": "failed"}
+            for key, value in updates.items():
+                if hasattr(appointment, key):
+                    setattr(appointment, key, value)
 
-def delete_appointment(patient_name, appointment_datetime):
+            await session.commit()
+            return {"status": "success"}
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error updating appointment: {e}")
+            return {"status": "failed"}
+
+async def delete_appointment(patient_name, appointment_datetime):
     """Elimina una cita existente."""
-    patient = get_unique_patient(patient_name)
+    patient = await get_unique_patient(patient_name)
     if "error" in patient:
         return {"status": "failed", "message": "No se pudo identificar al paciente."}
 
-    result = appointments_collection.delete_one({
-        "patient_id": patient["_id"],
-        "appointment_datetime": appointment_datetime
-    })
-    return {"status": "success"} if result.deleted_count > 0 else {"status": "failed"}
+    async with get_session() as session:
+        try:
+            result = await session.execute(
+                select(Appointment).filter(
+                    Appointment.patient_id == patient["id"],
+                    Appointment.appointment_datetime == appointment_datetime
+                )
+            )
+            appointment = result.scalar_one_or_none()
+            if not appointment:
+                return {"status": "failed"}
 
-def find_appointments(patient_name=None, doctor_name=None, date_range=None):
+            await session.delete(appointment)
+            await session.commit()
+            return {"status": "success"}
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error deleting appointment: {e}")
+            return {"status": "failed"}
+
+async def find_appointments(patient_name=None, doctor_name=None, date_range=None):
     """Busca citas utilizando filtros."""
-    query = {}
-    if patient_name:
-        patient = get_unique_patient(patient_name)
-        if "error" in patient:
-            return {"status": "failed", "message": "No se pudo identificar al paciente."}
-        query["patient_id"] = patient["_id"]
+    async with get_session() as session:
+        try:
+            query = select(Appointment)
 
-    if doctor_name:
-        doctor = get_unique_doctor(doctor_name)
-        if "error" in doctor:
-            return {"status": "failed", "message": "No se pudo identificar al doctor."}
-        query["doctor_id"] = doctor["_id"]
+            if patient_name:
+                patient = await get_unique_patient(patient_name)
+                if "error" in patient:
+                    return {"status": "failed", "message": "No se pudo identificar al paciente."}
+                query = query.filter(Appointment.patient_id == patient["id"])
 
-    if date_range:
-        query["appointment_datetime"] = {"$gte": date_range["start"], "$lte": date_range["end"]}
+            if doctor_name:
+                doctor = await get_unique_doctor(doctor_name)
+                if "error" in doctor:
+                    return {"status": "failed", "message": "No se pudo identificar al doctor."}
+                query = query.filter(Appointment.staff_id == doctor["id"])
 
-    appointments = list(appointments_collection.find(query))
-    return appointments
+            if date_range:
+                query = query.filter(
+                    Appointment.appointment_datetime >= date_range["start"],
+                    Appointment.appointment_datetime <= date_range["end"]
+                )
+
+            result = await session.execute(query)
+            appointments = result.scalars().all()
+            return [a.to_dict() for a in appointments]
+        except SQLAlchemyError as e:
+            logger.error(f"Error finding appointments: {e}")
+            return []
 
 # Funciones para manejar el inventario
-def add_inventory_item(name, quantity, threshold, supplier_info):
+async def add_inventory_item(name, quantity, threshold, supplier_info=None):
     """Agrega un nuevo artículo al inventario."""
-    item = {
-        "name": name,
-        "quantity": quantity,
-        "threshold": threshold,
-        "supplier_info": supplier_info,
-        "date_added": datetime.now()
-    }
-    result = inventory_collection.insert_one(item)
-    return str(result.inserted_id) if result.acknowledged else None
+    async with get_session() as session:
+        try:
+            new_item = Inventory(
+                name=name,
+                quantity=quantity,
+                threshold=threshold
+            )
+            session.add(new_item)
+            await session.commit()
+            return new_item.id
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error adding inventory item: {e}")
+            return None
 
-def update_inventory_item(name, updates):
+async def update_inventory_item(name, updates):
     """Actualiza un artículo del inventario por su nombre."""
-    item = inventory_collection.find_one({"name": {"$regex": f"^{name}$", "$options": "i"}})
-    if not item:
-        return {"status": "failed", "message": "Artículo no encontrado en el inventario."}
-    result = inventory_collection.update_one(
-        {"_id": item["_id"]},
-        {"$set": updates}
-    )
-    return {"status": "success"} if result.modified_count > 0 else {"status": "failed"}
+    async with get_session() as session:
+        try:
+            result = await session.execute(
+                select(Inventory).filter(Inventory.name.ilike(f"{name}"))
+            )
+            item = result.scalar_one_or_none()
+            if not item:
+                return {"status": "failed", "message": "Artículo no encontrado en el inventario."}
 
-def delete_inventory_item(name):
+            for key, value in updates.items():
+                if hasattr(item, key):
+                    setattr(item, key, value)
+
+            await session.commit()
+            return {"status": "success"}
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error updating inventory item: {e}")
+            return {"status": "failed"}
+
+async def delete_inventory_item(name):
     """Elimina un artículo del inventario por su nombre."""
-    result = inventory_collection.delete_one({"name": {"$regex": f"^{name}$", "$options": "i"}})
-    return {"status": "success"} if result.deleted_count > 0 else {"status": "failed"}
+    async with get_session() as session:
+        try:
+            result = await session.execute(
+                select(Inventory).filter(Inventory.name.ilike(f"{name}"))
+            )
+            item = result.scalar_one_or_none()
+            if not item:
+                return {"status": "failed"}
 
-def check_inventory_levels():
+            await session.delete(item)
+            await session.commit()
+            return {"status": "success"}
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error deleting inventory item: {e}")
+            return {"status": "failed"}
+
+async def check_inventory_levels():
     """Verifica los niveles de inventario y devuelve los artículos con bajo stock."""
-    low_stock_items = list(inventory_collection.find({"$expr": {"$lte": ["$quantity", "$threshold"]}}))
-    return low_stock_items
+    async with get_session() as session:
+        try:
+            result = await session.execute(
+                select(Inventory).filter(Inventory.quantity <= Inventory.threshold)
+            )
+            low_stock_items = result.scalars().all()
+            return [item.to_dict() for item in low_stock_items]
+        except SQLAlchemyError as e:
+            logger.error(f"Error checking inventory levels: {e}")
+            return []
 
 # Funciones para manejar registros financieros
-def record_transaction(amount, transaction_type, description):
+async def record_transaction(amount, transaction_type, description):
     """Registra una transacción financiera."""
-    transaction = {
-        "amount": amount,
-        "type": transaction_type,  # 'income' o 'expense'
-        "description": description,
-        "date": datetime.now()
-    }
-    result = financials_collection.insert_one(transaction)
-    return str(result.inserted_id) if result.acknowledged else None
+    async with get_session() as session:
+        try:
+            new_transaction = Financial(
+                amount=amount,
+                transaction_type=transaction_type,  # 'income' o 'expense'
+                description=description
+            )
+            session.add(new_transaction)
+            await session.commit()
+            return new_transaction.id
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error recording transaction: {e}")
+            return None
 
-def generate_financial_report(start_date, end_date):
+async def generate_financial_report(start_date, end_date):
     """Genera un reporte financiero entre dos fechas."""
-    # Convierte las fechas de string ISO8601 a objetos datetime
-    start_date = datetime.fromisoformat(start_date.replace("Z", "+00:00"))
-    end_date = datetime.fromisoformat(end_date.replace("Z", "+00:00"))
+    async with get_session() as session:
+        try:
+            from sqlalchemy import func
+            # Convierte las fechas de string ISO8601 a objetos datetime si son strings
+            if isinstance(start_date, str):
+                start_date = datetime.fromisoformat(start_date.replace("Z", "+00:00"))
+            if isinstance(end_date, str):
+                end_date = datetime.fromisoformat(end_date.replace("Z", "+00:00"))
 
-    pipeline = [
-        {"$match": {"date": {"$gte": start_date, "$lte": end_date}}},
-        {"$group": {
-            "_id": "$type",
-            "total": {"$sum": "$amount"}
-        }}
-    ]
+            # Query para agrupar por tipo y sumar los montos
+            result = await session.execute(
+                select(
+                    Financial.transaction_type,
+                    func.sum(Financial.amount).label('total')
+                ).filter(
+                    Financial.date_created >= start_date,
+                    Financial.date_created <= end_date
+                ).group_by(Financial.transaction_type)
+            )
 
-    results = list(financials_collection.aggregate(pipeline))
-    report = {result['_id']: result['total'] for result in results}
-    return report
+            rows = result.all()
+            report = {row.transaction_type: row.total for row in rows}
+            return report
+        except SQLAlchemyError as e:
+            logger.error(f"Error generating financial report: {e}")
+            return {}
 
 # Funciones para generar indicadores clave de rendimiento (KPIs)
-def calculate_occupancy_rate(start_date, end_date):
+async def calculate_occupancy_rate(start_date, end_date):
     """Calcula la tasa de ocupación de los consultorios en un rango de fechas."""
-    total_slots = get_total_available_slots(start_date, end_date)
-    booked_slots = appointments_collection.count_documents({
-        "appointment_datetime": {"$gte": start_date, "$lte": end_date},
-        "status": "scheduled"
-    })
-    occupancy_rate = (booked_slots / total_slots) * 100 if total_slots > 0 else 0
-    return occupancy_rate
+    total_slots = await get_total_available_slots(start_date, end_date)
 
-def get_total_available_slots(start_date, end_date):
+    async with get_session() as session:
+        try:
+            from sqlalchemy import func
+            result = await session.execute(
+                select(func.count(Appointment.id)).filter(
+                    Appointment.appointment_datetime >= start_date,
+                    Appointment.appointment_datetime <= end_date,
+                    Appointment.status == "scheduled"
+                )
+            )
+            booked_slots = result.scalar()
+            occupancy_rate = (booked_slots / total_slots) * 100 if total_slots > 0 else 0
+            return occupancy_rate
+        except SQLAlchemyError as e:
+            logger.error(f"Error calculating occupancy rate: {e}")
+            return 0
+
+async def get_total_available_slots(start_date, end_date):
     """Calcula el total de espacios disponibles para citas en un rango de fechas."""
-    # Suponiendo que cada doctor trabaja 8 horas al día, con citas de 1 hora
-    total_hours = 8
-    slot_duration = 1  # Duración de cada cita en horas
-    num_doctors = staff_collection.count_documents({"role": "Doctor"})
-    num_days = (end_date - start_date).days + 1
-    total_slots = total_hours / slot_duration * num_doctors * num_days
-    return total_slots
+    async with get_session() as session:
+        try:
+            from sqlalchemy import func
+            # Suponiendo que cada doctor trabaja 8 horas al día, con citas de 1 hora
+            total_hours = 8
+            slot_duration = 1  # Duración de cada cita en horas
 
-def get_most_common_treatments():
+            result = await session.execute(
+                select(func.count(Staff.id)).filter(Staff.role == "Doctor")
+            )
+            num_doctors = result.scalar()
+            num_days = (end_date - start_date).days + 1
+            total_slots = total_hours / slot_duration * num_doctors * num_days
+            return total_slots
+        except SQLAlchemyError as e:
+            logger.error(f"Error getting total available slots: {e}")
+            return 0
+
+async def get_most_common_treatments():
     """Obtiene los tratamientos más comunes realizados."""
-    pipeline = [
-        {"$group": {
-            "_id": "$reason",
-            "count": {"$sum": 1}
-        }},
-        {"$sort": {"count": -1}},
-        {"$limit": 5}
-    ]
-    results = list(appointments_collection.aggregate(pipeline))
-    return results
+    async with get_session() as session:
+        try:
+            from sqlalchemy import func
+            result = await session.execute(
+                select(
+                    Appointment.notes.label('reason'),
+                    func.count(Appointment.id).label('count')
+                ).filter(
+                    Appointment.notes.isnot(None)
+                ).group_by(Appointment.notes).order_by(
+                    func.count(Appointment.id).desc()
+                ).limit(5)
+            )
+
+            rows = result.all()
+            return [{"_id": row.reason, "count": row.count} for row in rows]
+        except SQLAlchemyError as e:
+            logger.error(f"Error getting most common treatments: {e}")
+            return []
 
 # Función para enviar recordatorios de citas
 async def send_appointment_reminders():
@@ -737,16 +977,29 @@ async def send_appointment_reminders():
     start_of_day = datetime.combine(tomorrow.date(), datetime.min.time())
     end_of_day = datetime.combine(tomorrow.date(), datetime.max.time())
 
-    appointments = appointments_collection.find({
-        "appointment_datetime": {"$gte": start_of_day, "$lte": end_of_day},
-        "status": "scheduled"
-    })
+    async with get_session() as session:
+        try:
+            result = await session.execute(
+                select(Appointment).filter(
+                    Appointment.appointment_datetime >= start_of_day,
+                    Appointment.appointment_datetime <= end_of_day,
+                    Appointment.status == "scheduled"
+                )
+            )
+            appointments = result.scalars().all()
 
-    for appointment in appointments:
-        patient = patients_collection.find_one({"_id": appointment["patient_id"]})
-        if patient:
-            message = f"Hola {patient['name']}, te recordamos tu cita mañana a las {appointment['appointment_datetime'].strftime('%H:%M')}."
-            await schedule_whatsapp_message(patient['contact_info']['phone'], message)
+            for appointment in appointments:
+                # Obtener el paciente relacionado
+                patient_result = await session.execute(
+                    select(Patient).filter_by(id=appointment.patient_id)
+                )
+                patient = patient_result.scalar_one_or_none()
+
+                if patient and patient.phone:
+                    message = f"Hola {patient.name}, te recordamos tu cita mañana a las {appointment.appointment_datetime.strftime('%H:%M')}."
+                    await schedule_whatsapp_message(patient.phone, message)
+        except SQLAlchemyError as e:
+            logger.error(f"Error sending appointment reminders: {e}")
 
 
 
@@ -1073,79 +1326,78 @@ async def imaginar_una_escena(prompt, guidance_scale=7.5, width=1920, height=108
 async def create_payment(to_number, amount, payment_method, media_url, message_sid, additional_info=None):
     """
     Registra un pago para un usuario especificado por su número de teléfono.
-    - Crea la colección 'payments' si no existe.
-    - Guarda el registro con el número, nombre, correo, monto, método, y URL pública de la imagen.
-    - Añade un timestamp, identificador único, y metadata de palabras clave.
+    - Guarda el registro con el número, monto, método, y URL pública de la imagen.
+    - Añade un timestamp e identificador único.
     """
-    # Asegurar que la colección `payments` existe
-    if "payments" not in db.list_collection_names():
-        db.create_collection("payments")
+    from database import User
 
-    # Crear un identificador único para el pago
-    payment_id = str(uuid.uuid4())
+    async with get_session() as session:
+        try:
+            # Buscar el usuario por número de teléfono
+            result = await session.execute(
+                select(User).filter_by(phone_number=to_number)
+            )
+            user = result.scalar_one_or_none()
 
-    # Preparar metadata para el pago, incluyendo palabras clave
-    keywords = ["pago", "factura", "recibo", "transacción", "servicio"]
-    metadata = {
-        "keywords": keywords,
-        "description": "Registro de pago con comprobante y método especificado."
-    }
+            if not user:
+                logger.warning(f"Usuario no encontrado para el número {to_number}")
+                return {"success": False, "error": "Usuario no encontrado"}
 
-    # Obtener información del usuario de alguna fuente (aquí, se asume que se puede acceder a través de to_number)
-    # Ejemplo de estructura de usuario:
-    user_info = {
-        "phone_number": to_number,
-        "name": "Nombre Usuario",  # Reemplaza según corresponda
-        "email": "correo@ejemplo.com"  # Reemplaza según corresponda
-    }
+            # Crear un identificador único para el pago
+            payment_id = str(uuid.uuid4())
 
-    # Construir el documento del pago
-    payment_record = {
-        "payment_id": payment_id,
-        "user_info": user_info,
-        "amount": amount,
-        "payment_method": payment_method,
-        "status": "pendiente",
-        "created_at": datetime.now(),
-        "media_url": media_url,
-        "metadata": metadata,
-        "additional_info": additional_info or {}
-    }
+            # Crear el registro de pago
+            new_payment = Payment(
+                user_id=user.id,
+                payment_method=payment_method,
+                payment_id=payment_id,
+                payment_proof=media_url,
+                amount=amount,
+                status="pending",
+                payment_description=str(additional_info) if additional_info else None
+            )
 
-    # Insertar el registro en la colección de pagos
-    result = payments_collection.insert_one(payment_record)
-    
-    return {"success": True, "payment_id": payment_id} if result.acknowledged else {"success": False, "error": "Error al guardar el pago"}
+            session.add(new_payment)
+            await session.commit()
+
+            return {"success": True, "payment_id": payment_id}
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error creating payment: {e}")
+            return {"success": False, "error": "Error al guardar el pago"}
 
 
     #------------------------Feedback
 
-    # Crear conocimiento
-def create_feedback(title, content, tags=None, metadata=None):
+    # Crear feedback
+async def create_feedback(user_phone, rating=None, comments=None):
     """
-    Crear un nuevo feedback en la colección `feedback`.
+    Crear un nuevo feedback en la tabla 'feedback'.
 
-    :param title: Título del conocimiento
-    :param content: Contenido principal del conocimiento
-    :param tags: Lista de etiquetas o categorías (opcional)
-    :param metadata: Diccionario con información adicional (opcional)
-    :return: ID del conocimiento creado
+    :param user_phone: Número de teléfono del usuario
+    :param rating: Calificación del usuario (opcional)
+    :param comments: Comentarios del usuario (opcional)
+    :return: ID del feedback creado
     """
-    feedback = {
-        "title": title,
-        "content": content,
-        "tags": tags or [],
-        "metadata": metadata or {},
-        "created_at": datetime.now(),
-        "updated_at": datetime.now(),
-    }
-    result = feedback_collection.insert_one(feedback)
-    return str(result.inserted_id) if result.acknowledged else None
+    async with get_session() as session:
+        try:
+            new_feedback = Feedback(
+                user_phone=user_phone,
+                rating=rating,
+                comments=comments
+            )
+            session.add(new_feedback)
+            await session.commit()
+            return new_feedback.id
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error creating feedback: {e}")
+            return None
 #-----------------------------Cruceros
 
 
 
-def guardar_datos(nombre_crucero, compania_crucero, fecha_llegada, fecha_partida, numero_pasajeros, categoria_tour, tipo_tour, idioma_guia, ubicacion_llegada, requerimientos_especiales):
+async def guardar_datos(nombre_crucero, compania_crucero, fecha_llegada, fecha_partida, numero_pasajeros, categoria_tour, tipo_tour, idioma_guia, ubicacion_llegada, requerimientos_especiales):
     """
     Guarda los datos recopilados de la reserva del tour en Cozumel en la base de datos.
 
@@ -1161,20 +1413,47 @@ def guardar_datos(nombre_crucero, compania_crucero, fecha_llegada, fecha_partida
     :param requerimientos_especiales: Cualquier requerimiento, restricción o necesidad especial
     :return: El ID insertado si se guardó con éxito, None si no se pudo guardar.
     """
-    data = {
-        "nombre_crucero": nombre_crucero,
-        "compania_crucero": compania_crucero,
-        "fecha_llegada": fecha_llegada,
-        "fecha_partida": fecha_partida,
-        "numero_pasajeros": numero_pasajeros,
-        "categoria_tour": categoria_tour,
-        "tipo_tour": tipo_tour,
-        "idioma_guia": idioma_guia,
-        "ubicacion_llegada": ubicacion_llegada,
-        "requerimientos_especiales": requerimientos_especiales,
-        "created_at": datetime.now(),
-        "updated_at": datetime.now()
-    }
+    import json
 
-    result = tours_collection.insert_one(data)
-    return str(result.inserted_id) if result.acknowledged else None
+    async with get_session() as session:
+        try:
+            # Preparar los datos como JSON
+            tour_data = {
+                "nombre_crucero": nombre_crucero,
+                "compania_crucero": compania_crucero,
+                "fecha_llegada": str(fecha_llegada),
+                "fecha_partida": str(fecha_partida),
+                "numero_pasajeros": numero_pasajeros,
+                "categoria_tour": categoria_tour,
+                "tipo_tour": tipo_tour,
+                "idioma_guia": idioma_guia,
+                "ubicacion_llegada": ubicacion_llegada,
+                "requerimientos_especiales": requerimientos_especiales
+            }
+
+            # Convertir fecha_llegada a datetime si es string
+            tour_date = None
+            if fecha_llegada:
+                if isinstance(fecha_llegada, str):
+                    try:
+                        tour_date = datetime.fromisoformat(fecha_llegada.replace("Z", "+00:00"))
+                    except:
+                        tour_date = None
+                elif isinstance(fecha_llegada, datetime):
+                    tour_date = fecha_llegada
+
+            new_tour = Tour(
+                title=f"Tour {nombre_crucero}",
+                description=f"{categoria_tour} - {tipo_tour}",
+                location=ubicacion_llegada,
+                date=tour_date,
+                data=json.dumps(tour_data)
+            )
+
+            session.add(new_tour)
+            await session.commit()
+            return new_tour.id
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.error(f"Error saving tour data: {e}")
+            return None
