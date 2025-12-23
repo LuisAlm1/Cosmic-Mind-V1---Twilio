@@ -75,7 +75,8 @@ class User(Base):
                     nullable=False)
 
     # Relaciones
-    threads = relationship("Thread", back_populates="user", cascade="all, delete-orphan")
+    conversations = relationship("Conversation", back_populates="user", cascade="all, delete-orphan")
+    threads = conversations  # Alias para compatibilidad
     payments = relationship("Payment", back_populates="user", cascade="all, delete-orphan")
 
     # Método to_dict para User
@@ -107,54 +108,64 @@ class Assistant(Base):
             'assistant_name': self.assistant_name,
         }
 
-class Thread(Base):
-    __tablename__ = "threads"
+class Conversation(Base):
+    __tablename__ = "conversations"
     id = Column(Integer, primary_key=True, autoincrement=True)
-    thread_id = Column(String, unique=True, nullable=False)
+    conversation_id = Column(String, unique=True, nullable=False)
     user_id = Column(Integer, ForeignKey('users.id'), nullable=False)
-    assistant_id = Column(String, ForeignKey('assistants.assistant_id'), nullable=False)
-    phone_number = Column(String, nullable=True)  # Añadir este campo
+    phone_number = Column(String, nullable=True)
     is_deleted = Column(Boolean, default=False, nullable=False)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
 
     # Relaciones
-    user = relationship("User", back_populates="threads")
-    assistant = relationship("Assistant", back_populates="threads")
-    messages = relationship("Message", back_populates="thread", cascade="all, delete-orphan")
-    images = relationship("Image", back_populates="thread", cascade="all, delete-orphan")
+    user = relationship("User", back_populates="conversations")
+    messages = relationship("Message", back_populates="conversation", cascade="all, delete-orphan")
+    images = relationship("Image", back_populates="conversation", cascade="all, delete-orphan")
 
     # Agrega este método
     def to_dict(self):
         return {
             'id': self.id,
-            'thread_id': self.thread_id,
+            'conversation_id': self.conversation_id,
             'user_id': self.user_id,
-            'assistant_id': self.assistant_id,
             'phone_number': self.phone_number,
             'is_deleted': self.is_deleted,
             'created_at': self.created_at.isoformat() if self.created_at else None,
         }
+
+# Mantener Thread como alias para compatibilidad temporal
+Thread = Conversation
 
 class Message(Base):
     __tablename__ = "messages"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     message_id = Column(String, unique=True, nullable=False)
-    thread_id = Column(Integer, ForeignKey('threads.id'), nullable=False)
-    message_content = Column(Text, nullable=False)  # Este es el campo correcto
+    conversation_id = Column(Integer, ForeignKey('conversations.id'), nullable=False)
+    message_content = Column(Text, nullable=False)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
     processed = Column(Boolean, default=False, nullable=False)
     media_url = Column(String, nullable=True)  # URL multimedia opcional
 
     # Relaciones
-    thread = relationship("Thread", back_populates="messages")
-    
+    conversation = relationship("Conversation", back_populates="messages")
+
+    # Propiedades para compatibilidad
+    @property
+    def thread_id(self):
+        return self.conversation_id
+
+    @property
+    def thread(self):
+        return self.conversation
+
     # Agrega este método
     def to_dict(self):
         return {
             'id': self.id,
             'message_id': self.message_id,
-            'thread_id': self.thread_id,
+            'conversation_id': self.conversation_id,
+            'thread_id': self.conversation_id,  # Para compatibilidad
             'message_content': self.message_content,
             'created_at': self.created_at.isoformat() if self.created_at else None,
             'processed': self.processed,
@@ -165,19 +176,29 @@ class Image(Base):
     __tablename__ = "images"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    thread_id = Column(Integer, ForeignKey('threads.id'), nullable=False)
+    conversation_id = Column(Integer, ForeignKey('conversations.id'), nullable=False)
     message_id = Column(String, nullable=False)
     image_url = Column(String, nullable=False)
     analysis_result = Column(Text, nullable=True)
 
     # Relaciones
-    thread = relationship("Thread", back_populates="images")
-    
+    conversation = relationship("Conversation", back_populates="images")
+
+    # Propiedades para compatibilidad
+    @property
+    def thread_id(self):
+        return self.conversation_id
+
+    @property
+    def thread(self):
+        return self.conversation
+
     # Agrega este método
     def to_dict(self):
         return {
             'id': self.id,
-            'thread_id': self.thread_id,
+            'conversation_id': self.conversation_id,
+            'thread_id': self.conversation_id,  # Para compatibilidad
             'message_id': self.message_id,
             'image_url': self.image_url,
             'analysis_result': self.analysis_result,
@@ -491,7 +512,6 @@ async def get_all_messages():
     try:
         # Extract query parameters
         user_name = request.args.get('user_name', type=str)
-        assistant_id = request.args.get('assistant_id', type=str)
         start_date = request.args.get('start_date', type=str)
         end_date = request.args.get('end_date', type=str)
 
@@ -500,16 +520,14 @@ async def get_all_messages():
         async with get_session() as session:
             # Build the base query
             query = (
-                select(Message, Thread, User)
-                .join(Thread, Message.thread_id == Thread.id)
-                .join(User, Thread.user_id == User.id)
+                select(Message, Conversation, User)
+                .join(Conversation, Message.conversation_id == Conversation.id)
+                .join(User, Conversation.user_id == User.id)
             )
 
             # Apply filters
             if user_name:
                 query = query.filter(User.name.ilike(f"%{user_name}%"))  # Case-insensitive match
-            if assistant_id:
-                query = query.filter(Thread.assistant_id == assistant_id)
             if start_date:
                 start_date_dt = datetime.fromisoformat(start_date)
                 query = query.filter(Message.created_at >= start_date_dt)
@@ -528,9 +546,8 @@ async def get_all_messages():
         # Build the response
         conversations = [
             {
-                "thread_id": message.Thread.thread_id,
+                "conversation_id": message.Conversation.conversation_id,
                 "user_name": message.User.name or message.User.phone_number,
-                "assistant_id": message.Thread.assistant_id,
                 "message_content": message.Message.message_content,
                 "created_at": message.Message.created_at.isoformat(),
             }

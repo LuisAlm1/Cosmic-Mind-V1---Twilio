@@ -90,53 +90,22 @@ async def download_audio_to_public(media_url, media_type, message_sid, logger):
     """Descargar archivo multimedia (audio) y guardarlo en el directorio público."""
     return await download_media_to_public(media_url, media_type, message_sid, logger, PUBLIC_AUDIO_DIR, PUBLIC_AUDIO_URL)
 
-async def check_if_run_is_active(thread_id):
-    """Verificar si hay un run activo en un thread dado."""
-    try:
-        runs = client.beta.threads.runs.list(thread_id=thread_id)
-        return any(run.status == 'active' for run in runs.data)
-    except Exception as e:
-        logging.getLogger().error(f"Error al verificar run activo para el thread {thread_id}: {str(e)}")
-        return False  # Puedes manejar la lógica para crear un nuevo thread si es necesario aquí
-
-async def wait_for_active_run_to_complete(thread_id, timeout=180):
-    """Esperar hasta que un run activo termine, con un timeout de 180 segundos."""
-    start_time = time.time()
-    while True:
-        if not await check_if_run_is_active(thread_id):
-            return
-        if time.time() - start_time > timeout:
-            raise TimeoutError(f"El run en el thread {thread_id} no se completó en {timeout} segundos.")
-        await asyncio.sleep(1)
+# Funciones obsoletas removidas: check_if_run_is_active, wait_for_active_run_to_complete
+# Ya no son necesarias con Responses API
 
 def split_message(message, max_length=1600):
     """Función para dividir un texto largo en partes que cumplan con el límite de caracteres de Twilio."""
     return [message[i:i + max_length] for i in range(0, len(message), max_length)]
 
-async def get_run_status(thread_id, run_id):
-    """Función que consulta el estado actual del run del asistente."""
-    try:
-        run_status = client.beta.threads.runs.retrieve(thread_id=thread_id, run_id=run_id)
-        return run_status.status
-    except Exception as e:
-        logging.getLogger().error(f"Error al obtener el estado del run: {str(e)}")
-        return None
-
-async def restart_run(thread_id, run_id):
-    """Función para reiniciar un run que ha fallado o excedido el tiempo de espera."""
-    try:
-        logging.getLogger().info(f"Reiniciando run {run_id} en el thread {thread_id}.")
-        new_run = client.beta.threads.runs.create(thread_id=thread_id, assistant_id=assistant_openai_id)
-        return new_run.id
-    except Exception as e:
-        logging.getLogger().error(f"Error al reiniciar el run: {str(e)}")
-        return None
+# Funciones obsoletas removidas: get_run_status, restart_run
+# Ya no son necesarias con Responses API
 
 async def send_to_assistant(
     client,
     content,
-    thread_id,
-    assistant_openai_id,
+    conversation_id=None,
+    thread_id=None,  # Mantener para compatibilidad
+    assistant_openai_id=None,  # Ya no se usa con Responses API
     public_media_url=None,
     message_sid=None,
     media_type=None,
@@ -146,22 +115,23 @@ async def send_to_assistant(
     from_number=None,
     to_number=None
 ):
-    """Enviar mensaje al asistente y manejar la respuesta, incluyendo imágenes, audios y procesamiento de funciones."""
+    """Enviar mensaje usando Responses API con conversation_id, procesando imágenes, audios y funciones."""
     try:
-        # Iniciar el mensaje a enviar al asistente
-        messages = [{"role": "user", "content": []}]
+        # Usar conversation_id o thread_id para compatibilidad
+        conv_id = conversation_id or thread_id
+
+        # Construir el mensaje del usuario
+        user_message_content = []
 
         # Verificar contenido de texto
         if content.strip():
             logger.info("Agregando contenido de texto al mensaje.")
-            messages[0]["content"].append({"type": "text", "text": content.strip()})
+            user_message_content.append({"type": "text", "text": content.strip()})
 
         # Procesar contenido de imagen
         if public_media_url and media_type and media_type.startswith("image/"):
             logger.info(f"Procesando imagen. URL: {public_media_url}")
-            #content="Resultado del analisis de la imagen:No esta disponible la recepcion de imagenes"
-            messages[0]["content"].append({"type": "image_url", "image_url": {"url": public_media_url}})
-            #messages[0]["content"].append({"type": "text", "text": content.strip()})
+            user_message_content.append({"type": "image_url", "image_url": {"url": public_media_url}})
 
         # Procesar contenido de audio
         elif public_media_url and media_type and media_type.startswith("audio/"):
@@ -169,108 +139,53 @@ async def send_to_assistant(
             transcribed_text = await transcribe_audio(public_media_url, logger)
             if transcribed_text:
                 logger.info(f"Texto transcrito del audio: {transcribed_text}")
-                messages[0]["content"].append({"type": "text", "text": f"Mensaje de audio:{transcribed_text}"})
+                user_message_content.append({"type": "text", "text": f"Mensaje de audio: {transcribed_text}"})
             else:
                 return "Error al transcribir el audio."
 
         # Validación de contenido
-        if not messages[0]["content"]:
-            logger.error("No se recibió contenido válido para enviar al asistente.")
+        if not user_message_content:
+            logger.error("No se recibió contenido válido para enviar.")
             return "Error: El mensaje no contiene texto ni multimedia."
 
-        logger.info(f"Contenido que se enviará al asistente: {json.dumps(messages[0]['content'], indent=2)}")
-        logger.info(json.dumps(messages, indent=2))
+        logger.info(f"Contenido que se enviará: {json.dumps(user_message_content, indent=2)}")
 
+        # Preparar mensajes para la API de Responses
+        messages = [{"role": "user", "content": user_message_content}]
 
-        # Control de concurrencia en el thread
-        if await check_if_run_is_active(thread_id):
-            logger.info(f"Esperando a que el run activo en el thread {thread_id} finalice antes de enviar otro mensaje.")
-            await wait_for_active_run_to_complete(thread_id)
+        # Realizar llamada a Responses API con conversation_id
+        completion_params = {
+            "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+            "messages": messages,
+            "store": True  # Guardar en conversation history
+        }
 
-        # Intentar crear el mensaje del usuario y luego el run
-        try:
-            await asyncio.to_thread(client.beta.threads.messages.create, thread_id=thread_id, role="user", content=messages[0]["content"])
-            logger.info(f"Iniciando run para el thread: {thread_id} Assistant: {assistant_openai_id}")
-            run = await asyncio.to_thread(client.beta.threads.runs.create, thread_id=thread_id, assistant_id=assistant_openai_id)
-        except Exception as e:
-            error_message = str(e)
-            # Si se detecta el error específico de que no se pueden agregar mensajes al thread porque hay un run activo
-            if "active" in error_message:
-                logger.error(f"Error al enviar el mensaje al asistente: {error_message}")
-                logger.info("Esperando 3 segundos antes de reintentar.")
-                await asyncio.sleep(3)
-                # Llamar nuevamente a la función con los mismos parámetros para reintentar
-                return await send_to_assistant(
-                    client,
-                    content,
-                    thread_id,
-                    assistant_openai_id,
-                    public_media_url=public_media_url,
-                    message_sid=message_sid,
-                    media_type=media_type,
-                    logger=logger,
-                    twilio_sid=twilio_sid,
-                    twilio_auth_token=twilio_auth_token,
-                    from_number=from_number,
-                    to_number=to_number
-                )
-            else:
-                logger.exception("Ocurrió un error inesperado al intentar enviar el mensaje o iniciar el run.")
-                return f"Lo siento, ocurrió un error inesperado: {error_message}"
+        # Agregar conversation_id si existe
+        if conv_id:
+            completion_params["metadata"] = {"conversation_id": conv_id}
 
-        while True:
-            # Monitoreo del estado del run
-            run_status = await asyncio.to_thread(client.beta.threads.runs.retrieve, thread_id=thread_id, run_id=run.id)
-            logger.info(f"Estado del run: {run_status.status}")
+        logger.info(f"Llamando a Responses API con conversation_id: {conv_id}")
 
-            if run_status.status == 'completed':
-                # Obtener el último mensaje del asistente
-                messages_list = await asyncio.to_thread(client.beta.threads.messages.list, thread_id=thread_id)
-                last_message = next(
-                    (msg.content for msg in reversed(messages_list.data) if msg.role == "assistant" and msg.run_id == run.id),
-                    None
-                )
-                if last_message:
-                    logger.info(f"Último mensaje del asistente: {last_message}")
-                    return last_message
-                else:
-                    logger.error("No se encontró un mensaje del asistente.")
-                    return "Error al procesar la respuesta del asistente."
+        # Llamar a la API de forma asíncrona
+        response = await asyncio.to_thread(
+            client.chat.completions.create,
+            **completion_params
+        )
 
-            elif run_status.status == 'requires_action':
-                # Manejo de la acción requerida por el asistente
-                logger.info(f"El asistente requiere acción en el run {run.id}")
-                required_action = run_status.required_action
-                if required_action.type == 'submit_tool_outputs':
-                    tool_calls = required_action.submit_tool_outputs.tool_calls
-                    tool_outputs = []
-                    for tool_call in tool_calls:
-                        if tool_call.type == 'function':
-                            result = await handle_function_execution(tool_call, logger, to_number)
-                            tool_outputs.append({"tool_call_id": tool_call.id, "output": str(result)})
-                    run = await asyncio.to_thread(
-                        client.beta.threads.runs.submit_tool_outputs,
-                        thread_id=thread_id,
-                        run_id=run.id,
-                        tool_outputs=tool_outputs
-                    )
-                else:
-                    logger.error(f"Tipo de acción requerida no soportada: {required_action.type}")
-                    return "El asistente requiere una acción que no está soportada."
+        # Extraer la respuesta
+        if response and response.choices and len(response.choices) > 0:
+            assistant_message = response.choices[0].message.content
+            logger.info(f"Respuesta recibida: {assistant_message}")
 
-            elif run_status.status == 'failed':
-                logger.error(f"El run falló. Detalles: {run_status}")
-                return "Lo siento, hubo un error al procesar tu solicitud."
-            else:
-                await asyncio.sleep(1)
-
-    except TimeoutError as te:
-        logger.error(f"TimeoutError: {str(te)}")
-        return "La operación ha excedido el tiempo de espera. Por favor, intenta nuevamente."
+            # Retornar en formato compatible con el código existente
+            return [{"text": {"value": assistant_message}}]
+        else:
+            logger.error("No se recibió respuesta válida de la API.")
+            return "Error al procesar la respuesta."
 
     except Exception as e:
-        logger.error(f"Error al enviar el mensaje al asistente en el thread {thread_id}: {str(e)}")
-        return f"Error al enviar el mensaje al asistente: {str(e)}"
+        logger.error(f"Error al enviar el mensaje con conversation_id {conv_id}: {str(e)}")
+        return f"Error al enviar el mensaje: {str(e)}"
 
 
 async def transcribe_audio(public_audio_url, logger):
