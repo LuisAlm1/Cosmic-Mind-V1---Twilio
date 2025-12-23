@@ -1,0 +1,50 @@
+[Unit]
+Description=CosmicMind Quart Application
+Documentation=https://github.com/tu-usuario/cosmicmind
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=USER_PLACEHOLDER
+Group=USER_PLACEHOLDER
+WorkingDirectory=/home/user/CosmicMind-externo
+
+# Variables de entorno
+EnvironmentFile=/home/user/CosmicMind-externo/.env
+Environment="PATH=/home/user/CosmicMind-externo/venv/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="PYTHONUNBUFFERED=1"
+
+# Ejecutar con Hypercorn (servidor ASGI para Quart)
+# Opciones:
+#   --bind 127.0.0.1:5000 - Escuchar solo en localhost (Nginx hace el proxy)
+#   --workers 4 - Número de workers (ajustar según CPU)
+#   --access-logfile - - Logs de acceso a stdout
+#   --error-logfile - - Logs de error a stderr
+ExecStart=/home/user/CosmicMind-externo/venv/bin/hypercorn \
+    main:app \
+    --bind 127.0.0.1:5000 \
+    --workers 4 \
+    --worker-class asyncio \
+    --access-logfile - \
+    --error-logfile -
+
+# Reiniciar automáticamente si falla
+Restart=always
+RestartSec=10
+
+# Límites de recursos (ajustar según necesidades)
+LimitNOFILE=65536
+LimitNPROC=4096
+
+# Seguridad
+NoNewPrivileges=true
+PrivateTmp=true
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=cosmicmind
+
+[Install]
+WantedBy=multi-user.target
