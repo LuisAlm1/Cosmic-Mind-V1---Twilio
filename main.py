@@ -422,7 +422,7 @@ async def procesar_mensaje(form):
                             f.write(img_bytes)
 
                         # Construir URL pública
-                        img_url = f"{PUBLIC_IMAGE_URL}/{img_filename}"
+                        img_url = f"{PUBLIC_IMAGE_URL}{img_filename}"
 
                         app.logger.info(f"Imagen guardada en: {img_path}, URL: {img_url}")
 
