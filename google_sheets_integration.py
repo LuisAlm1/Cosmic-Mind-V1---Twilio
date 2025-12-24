@@ -28,9 +28,9 @@ LEADS_SHEET = 'Leads'
 CLIENTES_SHEET = 'Clientes'
 CLIENTE_MEDIA_SHEET = 'ClienteMedia'
 
-# Directorio público para guardar archivos de clientes
-PUBLIC_CLIENT_MEDIA_DIR = "/var/www/agathoscreative/clientes"
-PUBLIC_CLIENT_MEDIA_URL = "https://agathoscreative.com/clientes"
+# Directorio público para guardar archivos de clientes (usar multimedia que ya funciona con nginx)
+PUBLIC_CLIENT_MEDIA_DIR = "/var/www/agathoscreative/multimedia/clientes"
+PUBLIC_CLIENT_MEDIA_URL = "https://agathoscreative.com/multimedia/clientes"
 
 
 def get_sheets_service():
