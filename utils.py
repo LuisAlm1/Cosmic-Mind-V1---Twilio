@@ -293,6 +293,8 @@ async def send_to_assistant(
             return "Error: respuesta vacía del asistente"
 
         first_output = output[0] if isinstance(output, list) else output
+        logger.info(f"first_output type: {type(first_output)}, keys: {first_output.keys() if isinstance(first_output, dict) else 'N/A'}")
+        logger.info(f"first_output completo: {json.dumps(first_output, ensure_ascii=False)[:1000]}")
 
         # Variable para sample_post
         sample_post_data = None
