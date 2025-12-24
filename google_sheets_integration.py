@@ -10,8 +10,14 @@ from googleapiclient.errors import HttpError
 
 logger = logging.getLogger(__name__)
 
-# Scopes para Google Sheets API
-SCOPES = ['https://www.googleapis.com/auth/spreadsheets']
+# Scopes para Google Sheets y Drive API
+SCOPES = [
+    'https://www.googleapis.com/auth/spreadsheets',
+    'https://www.googleapis.com/auth/drive'
+]
+
+# ID de la carpeta raíz en Google Drive para clientes (configurar en .env)
+DRIVE_CLIENTS_FOLDER_ID = os.getenv('GOOGLE_DRIVE_CLIENTS_FOLDER_ID', '')
 
 # ID de la hoja de cálculo (se obtiene de la URL)
 # https://docs.google.com/spreadsheets/d/{SPREADSHEET_ID}/edit
@@ -38,6 +44,76 @@ def get_sheets_service():
         return service
     except Exception as e:
         logger.error(f"Error al autenticar con Google Sheets: {e}")
+        return None
+
+
+def get_drive_service():
+    """Obtiene el servicio de Google Drive autenticado."""
+    try:
+        credentials_file = os.getenv('GOOGLE_CREDENTIALS_FILE', 'credentials.json')
+
+        if not os.path.exists(credentials_file):
+            logger.error(f"Archivo de credenciales no encontrado: {credentials_file}")
+            return None
+
+        credentials = Credentials.from_service_account_file(
+            credentials_file, scopes=SCOPES
+        )
+        service = build('drive', 'v3', credentials=credentials)
+        return service
+    except Exception as e:
+        logger.error(f"Error al autenticar con Google Drive: {e}")
+        return None
+
+
+def get_or_create_drive_folder(drive_service, folder_name, parent_folder_id=None):
+    """
+    Busca una carpeta por nombre en Drive, o la crea si no existe.
+
+    Args:
+        drive_service: Servicio de Google Drive autenticado
+        folder_name: Nombre de la carpeta a buscar/crear
+        parent_folder_id: ID de la carpeta padre (opcional)
+
+    Returns:
+        str: ID de la carpeta encontrada o creada
+    """
+    try:
+        # Buscar carpeta existente
+        query = f"name='{folder_name}' and mimeType='application/vnd.google-apps.folder' and trashed=false"
+        if parent_folder_id:
+            query += f" and '{parent_folder_id}' in parents"
+
+        results = drive_service.files().list(
+            q=query,
+            spaces='drive',
+            fields='files(id, name)'
+        ).execute()
+
+        files = results.get('files', [])
+
+        if files:
+            logger.info(f"Carpeta '{folder_name}' encontrada: {files[0]['id']}")
+            return files[0]['id']
+
+        # Crear carpeta si no existe
+        file_metadata = {
+            'name': folder_name,
+            'mimeType': 'application/vnd.google-apps.folder'
+        }
+        if parent_folder_id:
+            file_metadata['parents'] = [parent_folder_id]
+
+        folder = drive_service.files().create(
+            body=file_metadata,
+            fields='id'
+        ).execute()
+
+        logger.info(f"Carpeta '{folder_name}' creada: {folder['id']}")
+        return folder['id']
+
+    except Exception as e:
+        logger.error(f"Error al buscar/crear carpeta '{folder_name}': {e}")
         return None
 
 
@@ -160,17 +236,13 @@ def save_client_info_to_sheets(
         return {"success": False, "message": f"Error inesperado: {e}"}
 
 
-# Directorio base para guardar archivos de clientes
-CLIENT_MEDIA_DIR = "/var/www/agathoscreative/clientes"
-
-
 def save_client_media(
     cliente: str,
     media_url: str,
     media_type: str
 ):
     """
-    Guarda una imagen (logo o foto de producto) en la carpeta del cliente.
+    Guarda una imagen (logo o foto de producto) en Google Drive en la carpeta del cliente.
 
     Args:
         cliente: Nombre del negocio (se usará para crear la carpeta)
@@ -178,81 +250,94 @@ def save_client_media(
         media_type: "logo" o "producto"
 
     Returns:
-        dict: {"success": bool, "message": str, "saved_path": str}
+        dict: {"success": bool, "message": str, "drive_link": str}
     """
-    import aiohttp
-    import asyncio
-    import re
-    import unicodedata
-    from datetime import datetime
-
-    def sanitize_folder_name(name):
-        """Sanitiza el nombre para usarlo como carpeta."""
-        # Normalizar unicode y eliminar acentos
-        name = unicodedata.normalize('NFKD', name)
-        name = ''.join(c for c in name if unicodedata.category(c) != 'Mn')
-        # Reemplazar espacios y caracteres especiales
-        name = re.sub(r'[^\w\s-]', '', name)
-        name = re.sub(r'[\s]+', '_', name)
-        return name.strip('_')
+    import requests
+    import tempfile
+    import io
+    from googleapiclient.http import MediaFileUpload, MediaIoBaseUpload
 
     try:
-        # Crear nombre de carpeta sanitizado
-        folder_name = sanitize_folder_name(cliente)
-        client_folder = os.path.join(CLIENT_MEDIA_DIR, folder_name)
+        # Obtener servicio de Drive
+        drive_service = get_drive_service()
+        if not drive_service:
+            return {"success": False, "message": "No se pudo autenticar con Google Drive"}
 
-        # Crear carpeta del cliente si no existe
-        os.makedirs(client_folder, exist_ok=True)
-        logger.info(f"Carpeta del cliente creada/verificada: {client_folder}")
+        # Verificar que tenemos la carpeta raíz configurada
+        if not DRIVE_CLIENTS_FOLDER_ID:
+            logger.error("GOOGLE_DRIVE_CLIENTS_FOLDER_ID no está configurado en .env")
+            return {"success": False, "message": "Carpeta de clientes en Drive no configurada"}
 
-        # Determinar subcarpeta según tipo
-        if media_type == "logo":
-            subfolder = os.path.join(client_folder, "logos")
-        else:
-            subfolder = os.path.join(client_folder, "productos")
+        # Crear/obtener carpeta del cliente
+        client_folder_id = get_or_create_drive_folder(
+            drive_service,
+            cliente,
+            DRIVE_CLIENTS_FOLDER_ID
+        )
+        if not client_folder_id:
+            return {"success": False, "message": f"No se pudo crear carpeta para {cliente}"}
 
-        os.makedirs(subfolder, exist_ok=True)
-
-        # Generar nombre de archivo único
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-
-        # Extraer extensión de la URL o usar jpg por defecto
-        ext = "jpg"
-        if ".png" in media_url.lower():
-            ext = "png"
-        elif ".jpeg" in media_url.lower():
-            ext = "jpeg"
-        elif ".gif" in media_url.lower():
-            ext = "gif"
-        elif ".webp" in media_url.lower():
-            ext = "webp"
-
-        filename = f"{media_type}_{timestamp}.{ext}"
-        file_path = os.path.join(subfolder, filename)
+        # Crear/obtener subcarpeta (logos o productos)
+        subfolder_name = "Logos" if media_type == "logo" else "Productos"
+        subfolder_id = get_or_create_drive_folder(
+            drive_service,
+            subfolder_name,
+            client_folder_id
+        )
+        if not subfolder_id:
+            return {"success": False, "message": f"No se pudo crear subcarpeta {subfolder_name}"}
 
         # Descargar la imagen
-        import requests
+        logger.info(f"Descargando imagen desde: {media_url}")
         response = requests.get(media_url, timeout=30)
-        if response.status_code == 200:
-            with open(file_path, 'wb') as f:
-                f.write(response.content)
-
-            logger.info(f"Media guardado para {cliente}: {file_path}")
-            return {
-                "success": True,
-                "message": f"{'Logo' if media_type == 'logo' else 'Foto de producto'} guardado exitosamente.",
-                "saved_path": file_path
-            }
-        else:
+        if response.status_code != 200:
             logger.error(f"Error al descargar media: HTTP {response.status_code}")
-            return {
-                "success": False,
-                "message": f"No se pudo descargar la imagen (HTTP {response.status_code})"
-            }
+            return {"success": False, "message": f"No se pudo descargar la imagen (HTTP {response.status_code})"}
+
+        # Determinar tipo MIME y extensión
+        content_type = response.headers.get('Content-Type', 'image/jpeg')
+        ext = "jpg"
+        if "png" in content_type:
+            ext = "png"
+        elif "gif" in content_type:
+            ext = "gif"
+        elif "webp" in content_type:
+            ext = "webp"
+
+        # Generar nombre de archivo
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        filename = f"{media_type}_{timestamp}.{ext}"
+
+        # Subir a Google Drive
+        file_metadata = {
+            'name': filename,
+            'parents': [subfolder_id]
+        }
+
+        media = MediaIoBaseUpload(
+            io.BytesIO(response.content),
+            mimetype=content_type,
+            resumable=True
+        )
+
+        file = drive_service.files().create(
+            body=file_metadata,
+            media_body=media,
+            fields='id, webViewLink'
+        ).execute()
+
+        drive_link = file.get('webViewLink', '')
+        logger.info(f"Media guardado en Google Drive para {cliente}: {drive_link}")
+
+        return {
+            "success": True,
+            "message": f"{'Logo' if media_type == 'logo' else 'Foto de producto'} guardado exitosamente en Google Drive.",
+            "drive_link": drive_link
+        }
 
     except Exception as e:
-        logger.error(f"Error guardando media del cliente: {e}")
-        return {"success": False, "message": f"Error al guardar: {e}"}
+        logger.error(f"Error guardando media del cliente en Drive: {e}")
+        return {"success": False, "message": f"Error al guardar en Drive: {e}"}
 
 
 def init_google_sheets():
