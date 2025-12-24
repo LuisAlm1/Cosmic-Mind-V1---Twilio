@@ -321,10 +321,16 @@ async def send_to_assistant(
                 if second_response and second_response.choices and len(second_response.choices) > 0:
                     final_message = second_response.choices[0].message.content
                     logger.info(f"Respuesta final después de ejecutar funciones: {final_message}")
-                    return [{"text": {"value": final_message}}]
+
+                    # Manejar caso donde content es None o vacío
+                    if final_message:
+                        return [{"text": {"value": final_message}}]
+                    else:
+                        logger.warning("La respuesta después de funciones está vacía, usando mensaje por defecto")
+                        return [{"text": {"value": "Perfecto, he guardado tu información. Un ingeniero se pondrá en contacto contigo pronto para finalizar el proceso."}}]
                 else:
                     logger.error("No se recibió respuesta después de ejecutar funciones")
-                    return "Error al procesar la respuesta después de ejecutar funciones."
+                    return [{"text": {"value": "He guardado tu información. Te contactaremos pronto."}}]
 
             # Si no hay tool_calls, es una respuesta normal
             elif response_message.content:
