@@ -84,11 +84,11 @@ twilio_client = TwilioClient(twilio_account_sid, twilio_auth_token)
 BLAND_API_KEY = os.getenv('BLAND_API_KEY')
 
 # Directorios y URLs públicos
-PUBLIC_IMAGE_DIR = "/var/www/calaita/images/"
-PUBLIC_IMAGE_URL = "https://calaita.mx/images/"
+PUBLIC_IMAGE_DIR = "/var/www/agathoscreative/images/"
+PUBLIC_IMAGE_URL = "https://agathoscreative.com/images/"
 
-PUBLIC_MULTIMEDIA_DIR = "/var/www/calaita/multimedia/"
-PUBLIC_MULTIMEDIA_URL = "https://calaita.mx/multimedia/"
+PUBLIC_MULTIMEDIA_DIR = "/var/www/agathoscreative/multimedia/"
+PUBLIC_MULTIMEDIA_URL = "https://agathoscreative.com/multimedia/"
 
 # Asegurar que el directorio público de imágenes existe
 os.makedirs(PUBLIC_IMAGE_DIR, exist_ok=True)
