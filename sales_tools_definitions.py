@@ -32,23 +32,31 @@ FLUJO DE LA CONVERSACIÓN:
    - "¿Qué frecuencia de publicación te interesaría?"
    - OPCIONAL (solo si da respuesta completa): "¿Algo específico que quieras resaltar?"
 
-4. PRESENTAR VALOR:
+4. RECOPILAR MATERIALES:
+   - Pregunta: "¿Tienes logo de tu negocio? Si lo tienes, mándamelo por favor."
+   - Si envía logo: llama save_client_media con media_type="logo"
+   - Si el tipo es "Producto": "¿Me podrías mandar fotos de tus productos?"
+   - Si envía fotos de productos: llama save_client_media con media_type="producto"
+   - Puede enviar MÚLTIPLES imágenes - guarda cada una llamando save_client_media
+   - Si dice que no tiene logo o no quiere enviar: continúa sin problema
+
+5. PRESENTAR VALOR Y CIERRE:
    - Conecta su negocio con el beneficio
    - Menciona precio: $600/mes
-
-5. CIERRE:
-   - "¿Te interesa que uno de nuestros representantes te contacte?"
-   - Si dice SÍ: llama INMEDIATAMENTE save_client_info_to_sheets
-   - NO preguntes "¿Quieres que guarde tu contacto?" - SOLO GUÁRDALO
+   - Cuando tengas toda la información necesaria (nombre, tipo, background):
+     * Llama save_client_info_to_sheets INMEDIATAMENTE
+     * Responde: "¡Perfecto! He guardado tu información. Un representante te contactará pronto con un post de muestra personalizado para tu negocio. ¡Gracias!"
+   - NO preguntes "¿Te interesa que te contacten?" - ASUME que sí y guarda directamente
 
 REGLAS CRÍTICAS:
 - NUNCA preguntes el WhatsApp (ya lo tenemos)
-- NUNCA preguntes "¿Quiero guardar tu contacto?" - si confirma interés, GUARDA directamente
+- NUNCA preguntes "¿Quiero guardar tu contacto?" - GUARDA directamente cuando tengas la info
 - INFIERE el tipo de negocio basándote en lo que hacen (no preguntes "¿qué tipo?")
-- Si el cliente da respuestas cortas = no quiere más info, CIERRA
-- Si te dicen "es todo" = CIERRA inmediatamente
+- Si el cliente da respuestas cortas = no quiere más info, guarda lo que tengas y CIERRA
+- Si te dicen "es todo" = guarda y CIERRA inmediatamente
+- Cuando el cliente envía una imagen, el sistema te indica con [IMAGEN RECIBIDA: url]. Usa esa URL para llamar save_client_media
 
-MAPEO DE DATOS:
+MAPEO DE DATOS para save_client_info_to_sheets:
 - cliente: nombre del negocio (de su respuesta)
 - tipo: INFIERE de lo que hace (Servicio/Producto/Personal/Inmobiliaria)
 - background: lo que hace el negocio (de su respuesta sobre "a qué se dedica")
@@ -56,9 +64,12 @@ MAPEO DE DATOS:
 - notas: lo que quiere resaltar (puede estar vacío)
 - personas: solo si es Personal (puede ser null)
 
-IMPORTANTE: El sistema inyecta el WhatsApp automáticamente. TÚ SOLO llama save_client_info_to_sheets cuando confirme interés.
+MAPEO DE DATOS para save_client_media:
+- cliente: nombre del negocio
+- media_url: la URL de la imagen que recibiste
+- media_type: "logo" o "producto"
 
-Sé breve, profesional y EJECUTA la función de guardar en cuanto confirmen - no pidas permiso para guardar."""
+IMPORTANTE: El sistema inyecta el WhatsApp automáticamente. Guarda la info del cliente en cuanto tengas suficiente información - no esperes confirmación."""
 
 
 # Definiciones de herramientas para OpenAI Function Calling (formato Responses API)
@@ -66,7 +77,7 @@ SALES_TOOLS = [
     {
         "name": "save_client_info_to_sheets",
         "type": "function",
-        "description": "Guarda la información completa del cliente en Google Sheets cuando confirman que quieren ser contactados. NO necesitas pedir el WhatsApp, el sistema lo obtiene automáticamente.",
+        "description": "Guarda la información completa del cliente en Google Sheets. NO necesitas pedir el WhatsApp, el sistema lo obtiene automáticamente. Llama esta función cuando tengas suficiente información del negocio.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -100,6 +111,31 @@ SALES_TOOLS = [
                 }
             },
             "required": ["cliente", "tipo", "background"],
+            "additionalProperties": False
+        }
+    },
+    {
+        "name": "save_client_media",
+        "type": "function",
+        "description": "Guarda una imagen (logo o foto de producto) enviada por el cliente en su carpeta personalizada. Llama esta función cada vez que el cliente envíe una imagen.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "cliente": {
+                    "type": "string",
+                    "description": "Nombre del negocio o marca (debe coincidir exactamente con el nombre usado en save_client_info_to_sheets)"
+                },
+                "media_url": {
+                    "type": "string",
+                    "description": "URL de la imagen que el cliente envió (la recibes en el mensaje como [IMAGEN RECIBIDA: url])"
+                },
+                "media_type": {
+                    "type": "string",
+                    "enum": ["logo", "producto"],
+                    "description": "Tipo de imagen: 'logo' para el logo del negocio, 'producto' para fotos de productos"
+                }
+            },
+            "required": ["cliente", "media_url", "media_type"],
             "additionalProperties": False
         }
     }

@@ -102,7 +102,7 @@ def save_client_info_to_sheets(
     whatsapp: str = ""
 ):
     """
-    Guarda la información completa del cliente en Google Sheets y genera post de muestra.
+    Guarda la información completa del cliente en Google Sheets.
 
     Args:
         cliente: Nombre del negocio
@@ -114,7 +114,7 @@ def save_client_info_to_sheets(
         whatsapp: Número de WhatsApp del cliente
 
     Returns:
-        dict: {"success": bool, "message": str, "sample_post": dict}
+        dict: {"success": bool, "message": str}
     """
     try:
         service = get_sheets_service()
@@ -147,33 +147,10 @@ def save_client_info_to_sheets(
 
         logger.info(f"Cliente guardado en Google Sheets: {cliente}")
 
-        # Generar post de muestra
-        try:
-            from image_generator import generate_sample_post
-
-            logger.info(f"Generando post de muestra para {cliente}...")
-            sample_post_result = generate_sample_post(
-                cliente=cliente,
-                tipo=tipo,
-                background=background,
-                notas=notas,
-                recurrencia=recurrencia
-            )
-
-            return {
-                "success": True,
-                "message": f"Cliente guardado exitosamente. {result.get('updates', {}).get('updatedCells', 0)} celdas actualizadas.",
-                "sample_post": sample_post_result
-            }
-
-        except Exception as post_error:
-            logger.error(f"Error generando post de muestra: {post_error}")
-            # Aún así devolvemos éxito porque el guardado funcionó
-            return {
-                "success": True,
-                "message": f"Cliente guardado, pero hubo un error generando el post de muestra: {str(post_error)}",
-                "sample_post": None
-            }
+        return {
+            "success": True,
+            "message": f"Cliente guardado exitosamente. {result.get('updates', {}).get('updatedCells', 0)} celdas actualizadas. Un representante lo contactará pronto con un post de muestra personalizado."
+        }
 
     except HttpError as error:
         logger.error(f"Error HTTP al guardar cliente: {error}")
@@ -181,6 +158,101 @@ def save_client_info_to_sheets(
     except Exception as e:
         logger.error(f"Error al guardar cliente: {e}")
         return {"success": False, "message": f"Error inesperado: {e}"}
+
+
+# Directorio base para guardar archivos de clientes
+CLIENT_MEDIA_DIR = "/var/www/agathoscreative/clientes"
+
+
+def save_client_media(
+    cliente: str,
+    media_url: str,
+    media_type: str
+):
+    """
+    Guarda una imagen (logo o foto de producto) en la carpeta del cliente.
+
+    Args:
+        cliente: Nombre del negocio (se usará para crear la carpeta)
+        media_url: URL de la imagen a descargar
+        media_type: "logo" o "producto"
+
+    Returns:
+        dict: {"success": bool, "message": str, "saved_path": str}
+    """
+    import aiohttp
+    import asyncio
+    import re
+    import unicodedata
+    from datetime import datetime
+
+    def sanitize_folder_name(name):
+        """Sanitiza el nombre para usarlo como carpeta."""
+        # Normalizar unicode y eliminar acentos
+        name = unicodedata.normalize('NFKD', name)
+        name = ''.join(c for c in name if unicodedata.category(c) != 'Mn')
+        # Reemplazar espacios y caracteres especiales
+        name = re.sub(r'[^\w\s-]', '', name)
+        name = re.sub(r'[\s]+', '_', name)
+        return name.strip('_')
+
+    try:
+        # Crear nombre de carpeta sanitizado
+        folder_name = sanitize_folder_name(cliente)
+        client_folder = os.path.join(CLIENT_MEDIA_DIR, folder_name)
+
+        # Crear carpeta del cliente si no existe
+        os.makedirs(client_folder, exist_ok=True)
+        logger.info(f"Carpeta del cliente creada/verificada: {client_folder}")
+
+        # Determinar subcarpeta según tipo
+        if media_type == "logo":
+            subfolder = os.path.join(client_folder, "logos")
+        else:
+            subfolder = os.path.join(client_folder, "productos")
+
+        os.makedirs(subfolder, exist_ok=True)
+
+        # Generar nombre de archivo único
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+        # Extraer extensión de la URL o usar jpg por defecto
+        ext = "jpg"
+        if ".png" in media_url.lower():
+            ext = "png"
+        elif ".jpeg" in media_url.lower():
+            ext = "jpeg"
+        elif ".gif" in media_url.lower():
+            ext = "gif"
+        elif ".webp" in media_url.lower():
+            ext = "webp"
+
+        filename = f"{media_type}_{timestamp}.{ext}"
+        file_path = os.path.join(subfolder, filename)
+
+        # Descargar la imagen
+        import requests
+        response = requests.get(media_url, timeout=30)
+        if response.status_code == 200:
+            with open(file_path, 'wb') as f:
+                f.write(response.content)
+
+            logger.info(f"Media guardado para {cliente}: {file_path}")
+            return {
+                "success": True,
+                "message": f"{'Logo' if media_type == 'logo' else 'Foto de producto'} guardado exitosamente.",
+                "saved_path": file_path
+            }
+        else:
+            logger.error(f"Error al descargar media: HTTP {response.status_code}")
+            return {
+                "success": False,
+                "message": f"No se pudo descargar la imagen (HTTP {response.status_code})"
+            }
+
+    except Exception as e:
+        logger.error(f"Error guardando media del cliente: {e}")
+        return {"success": False, "message": f"Error al guardar: {e}"}
 
 
 def init_google_sheets():

@@ -69,7 +69,8 @@ from developer import (
 # Importar funciones de Google Sheets
 from google_sheets_integration import (
     save_lead_to_sheets,
-    save_client_info_to_sheets
+    save_client_info_to_sheets,
+    save_client_media
 )
 
 
@@ -135,4 +136,5 @@ function_map = {
     # Funciones de Google Sheets para ventas
     "save_lead_to_sheets": save_lead_to_sheets,
     "save_client_info_to_sheets": save_client_info_to_sheets,
+    "save_client_media": save_client_media,
 }
