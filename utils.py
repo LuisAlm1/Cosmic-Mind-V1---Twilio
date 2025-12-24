@@ -453,7 +453,8 @@ async def send_to_assistant(
                 response_text = ""
 
                 for item in content_items:
-                    if item.get("type") == "text":
+                    # Responses API usa "output_text" en lugar de "text"
+                    if item.get("type") == "output_text":
                         response_text += item.get("text", "")
 
                 logger.info(f"Respuesta recibida: {response_text}")
