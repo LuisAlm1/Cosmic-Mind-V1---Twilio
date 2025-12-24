@@ -100,12 +100,15 @@ def split_message(message, max_length=1600):
 # Funciones obsoletas removidas: get_run_status, restart_run
 # Ya no son necesarias con Responses API
 
+import inspect
+from tools import function_map
+
 async def send_to_assistant(
     client,
     content,
     conversation_id=None,
-    thread_id=None,  # Mantener para compatibilidad
-    assistant_openai_id=None,  # Ya no se usa con Responses API
+    thread_id=None,
+    assistant_openai_id=None,
     public_media_url=None,
     message_sid=None,
     media_type=None,
@@ -115,42 +118,40 @@ async def send_to_assistant(
     from_number=None,
     to_number=None
 ):
-    """Enviar mensaje usando Responses API con conversation_id, procesando imágenes, audios y funciones."""
+    """Enviar mensaje usando /v1/responses API con conversation para mantener contexto."""
     try:
-        # Usar conversation_id o thread_id para compatibilidad
         conv_id = conversation_id or thread_id
 
-        # Construir el mensaje del usuario
+        # ===== CONSTRUIR MENSAJE DEL USUARIO =====
         user_message_content = []
 
-        # Verificar contenido de texto
         if content.strip():
             logger.info("Agregando contenido de texto al mensaje.")
             user_message_content.append({"type": "text", "text": content.strip()})
 
-        # Procesar contenido de imagen
+        # Procesar imagen
         if public_media_url and media_type and media_type.startswith("image/"):
             logger.info(f"Procesando imagen. URL: {public_media_url}")
             user_message_content.append({"type": "image_url", "image_url": {"url": public_media_url}})
 
-        # Procesar contenido de audio
+        # Procesar audio
         elif public_media_url and media_type and media_type.startswith("audio/"):
-            logger.info(f"Procesando audio desde el archivo local: {public_media_url}")
+            logger.info(f"Procesando audio desde: {public_media_url}")
+            from utils import transcribe_audio
             transcribed_text = await transcribe_audio(public_media_url, logger)
             if transcribed_text:
-                logger.info(f"Texto transcrito del audio: {transcribed_text}")
+                logger.info(f"Texto transcrito: {transcribed_text}")
                 user_message_content.append({"type": "text", "text": f"Mensaje de audio: {transcribed_text}"})
             else:
                 return "Error al transcribir el audio."
 
-        # Validación de contenido
         if not user_message_content:
-            logger.error("No se recibió contenido válido para enviar.")
+            logger.error("No se recibió contenido válido.")
             return "Error: El mensaje no contiene texto ni multimedia."
 
-        logger.info(f"Contenido que se enviará: {json.dumps(user_message_content, indent=2)}")
+        logger.info(f"Contenido a enviar: {json.dumps(user_message_content, indent=2)}")
 
-        # ===== VERIFICAR SI ES EL PRIMER MENSAJE (para agregar system prompt) =====
+        # ===== VERIFICAR SI ES PRIMER MENSAJE =====
         is_first_message = True
 
         if conv_id:
@@ -159,210 +160,253 @@ async def send_to_assistant(
                 from sqlalchemy import select, func
 
                 async with get_session() as session:
-                    # Obtener la conversación y contar mensajes
                     conv_result = await session.execute(
                         select(Conversation).filter_by(conversation_id=conv_id)
                     )
                     conversation = conv_result.scalars().first()
 
                     if conversation:
-                        # Contar mensajes previos (si hay > 0, no es el primer mensaje)
                         count_result = await session.execute(
                             select(func.count(Message.id))
                             .filter_by(conversation_id=conversation.id)
                         )
                         message_count = count_result.scalar()
                         is_first_message = (message_count == 0)
-                        logger.info(f"Mensajes en conversación: {message_count}, es_primer_mensaje: {is_first_message}")
+                        logger.info(f"Mensajes en conversación: {message_count}, primer_mensaje: {is_first_message}")
 
             except Exception as e:
-                logger.error(f"Error al verificar primer mensaje: {e}")
-                # Continuar asumiendo que es el primer mensaje
+                logger.error(f"Error verificando primer mensaje: {e}")
 
-        # ===== CONSTRUIR MENSAJES (solo mensaje actual + system si es primero) =====
+        # ===== CONSTRUIR INPUT PARA /v1/responses =====
         from sales_tools_definitions import SALES_SYSTEM_PROMPT, SALES_TOOLS
 
-        messages = []
+        input_messages = []
 
         if is_first_message:
-            # Agregar system prompt solo en el primer mensaje
-            messages.append({
+            # System prompt solo en primer mensaje (formato Responses API)
+            input_messages.append({
                 "role": "system",
-                "content": SALES_SYSTEM_PROMPT
+                "content": [{"type": "input_text", "text": SALES_SYSTEM_PROMPT}]
             })
-            logger.info("System prompt de ventas agregado (primer mensaje)")
+            logger.info("System prompt agregado (primer mensaje)")
 
-        # Agregar el mensaje actual del usuario
-        messages.append({"role": "user", "content": user_message_content})
+        # Mensaje del usuario
+        input_messages.append({
+            "role": "user",
+            "content": user_message_content
+        })
 
-        logger.info(f"Confiando en OpenAI store=True para mantener contexto. Solo enviando mensaje actual.")
-
-        # Realizar llamada a Responses API con conversation_id y function calling
-        completion_params = {
+        # Construir body para /v1/responses
+        request_body = {
             "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-            "messages": messages,
-            "tools": SALES_TOOLS,  # Agregar herramientas para function calling
-            "tool_choice": "auto",  # El modelo decide cuándo llamar funciones
-            "store": True  # Guardar en conversation history
+            "conversation": conv_id,  # CLAVE: esto mantiene el contexto
+            "input": input_messages
         }
 
-        # Agregar conversation_id en metadata para tracking
-        if conv_id:
-            completion_params["metadata"] = {"conversation_id": conv_id}
+        # Agregar tools
+        if SALES_TOOLS:
+            request_body["tools"] = SALES_TOOLS
+            request_body["tool_choice"] = "auto"
 
-        logger.info(f"Llamando a Responses API con conversation_id: {conv_id}, mensaje actual + {'system prompt' if is_first_message else 'sin system prompt'}")
+        logger.info(f"POST /v1/responses con conversation: {conv_id}")
 
-        # Llamar a la API de forma asíncrona
-        response = await asyncio.to_thread(
-            client.chat.completions.create,
-            **completion_params
+        # Headers
+        headers = {
+            "Authorization": f"Bearer {os.getenv('OPENAI_API_KEY')}",
+            "Content-Type": "application/json"
+        }
+
+        # Llamar a /v1/responses
+        response_raw = await asyncio.to_thread(
+            requests.post,
+            "https://api.openai.com/v1/responses",
+            headers=headers,
+            json=request_body,
+            timeout=120
         )
 
+        # Verificar errores HTTP
+        if response_raw.status_code != 200:
+            error_text = response_raw.text
+            logger.error(f"Error API {response_raw.status_code}: {error_text}")
+            return f"Error al comunicarse con OpenAI: {response_raw.status_code}"
+
+        # Parsear respuesta
+        response_json = response_raw.json()
+        logger.info(f"Respuesta de /v1/responses (primeros 500 chars): {json.dumps(response_json, ensure_ascii=False)[:500]}")
+
+        # Extraer output
+        output = response_json.get("output", [])
+        if not output:
+            logger.error("No se recibió output en la respuesta")
+            return "Error: respuesta vacía del asistente"
+
+        first_output = output[0] if isinstance(output, list) else output
+
+        # Variable para sample_post
+        sample_post_data = None
+
         # ===== MANEJAR FUNCTION CALLING =====
-        if response and response.choices and len(response.choices) > 0:
-            response_message = response.choices[0].message
+        if isinstance(first_output, dict) and first_output.get("type") == "message":
+            tool_calls = first_output.get("tool_calls", [])
 
-            # Verificar si el asistente quiere llamar funciones
-            if response_message.tool_calls:
-                logger.info(f"El asistente quiere llamar {len(response_message.tool_calls)} función(es)")
+            if tool_calls:
+                logger.info(f"El asistente quiere llamar {len(tool_calls)} función(es)")
 
-                # Agregar el mensaje del asistente (con tool_calls) al historial
-                messages.append(response_message)
+                # Ejecutar funciones
+                tool_results = []
 
-                # Variable para guardar sample_post si se genera
-                sample_post_data = None
+                for tool_call in tool_calls:
+                    function_name = tool_call.get("function", {}).get("name")
+                    function_args_str = tool_call.get("function", {}).get("arguments", "{}")
+                    tool_call_id = tool_call.get("id")
 
-                # Ejecutar cada función solicitada
-                for tool_call in response_message.tool_calls:
-                    function_name = tool_call.function.name
-                    function_args = json.loads(tool_call.function.arguments)
+                    logger.info(f"Ejecutando: {function_name}")
 
-                    logger.info(f"Ejecutando función: {function_name} con argumentos: {function_args}")
+                    try:
+                        function_args = json.loads(function_args_str)
 
-                    # Ejecutar la función desde el function_map
-                    if function_name in function_map:
-                        try:
+                        if function_name in function_map:
                             function_to_call = function_map[function_name]
 
-                            # INYECTAR WHATSAPP AUTOMÁTICAMENTE para save_client_info_to_sheets
+                            # Inyectar WhatsApp
                             if function_name == "save_client_info_to_sheets" and from_number:
                                 function_args["whatsapp"] = from_number
-                                logger.info(f"WhatsApp inyectado automáticamente: {from_number}")
+                                logger.info(f"WhatsApp inyectado: {from_number}")
 
-                            # Llamar la función con los argumentos
+                            # Ejecutar
                             function_response = function_to_call(**function_args)
 
-                            # Si la función es async, hacer await
                             if inspect.iscoroutinefunction(function_to_call):
                                 function_response = await function_response
 
-                            logger.info(f"Resultado de {function_name}: {json.dumps(function_response, ensure_ascii=False)[:300]}")
+                            logger.info(f"Resultado: {json.dumps(function_response, ensure_ascii=False)[:300]}")
 
-                            # Si hay sample_post en la respuesta, guardarlo Y eliminarlo del historial
+                            # Guardar sample_post
                             if isinstance(function_response, dict) and "sample_post" in function_response:
                                 sample_post_data = function_response.get("sample_post")
-                                logger.info("Post de muestra detectado en la respuesta")
+                                logger.info("Sample post detectado")
 
-                                # Crear versión simplificada sin sample_post para el historial
+                                # Versión simplificada
                                 simplified_response = {
                                     "success": function_response.get("success"),
                                     "message": function_response.get("message"),
-                                    "sample_generated": True  # Solo indicamos que se generó
+                                    "sample_generated": True
                                 }
                             else:
                                 simplified_response = function_response
 
-                            # Agregar el resultado SIMPLIFICADO de la función al historial
-                            messages.append({
-                                "role": "tool",
-                                "tool_call_id": tool_call.id,
-                                "name": function_name,
+                            tool_results.append({
+                                "type": "function",
+                                "tool_call_id": tool_call_id,
                                 "content": json.dumps(simplified_response, ensure_ascii=False)
                             })
-                        except Exception as func_error:
-                            logger.error(f"Error ejecutando función {function_name}: {func_error}")
-                            messages.append({
-                                "role": "tool",
-                                "tool_call_id": tool_call.id,
-                                "name": function_name,
-                                "content": json.dumps({"success": False, "error": str(func_error)})
+
+                        else:
+                            logger.error(f"Función no encontrada: {function_name}")
+                            tool_results.append({
+                                "type": "function",
+                                "tool_call_id": tool_call_id,
+                                "content": json.dumps({"success": False, "error": "Función no disponible"})
                             })
-                    else:
-                        logger.error(f"Función no encontrada: {function_name}")
-                        messages.append({
-                            "role": "tool",
-                            "tool_call_id": tool_call.id,
-                            "name": function_name,
-                            "content": json.dumps({"success": False, "error": "Función no disponible"})
+
+                    except Exception as func_error:
+                        logger.error(f"Error ejecutando función: {func_error}")
+                        tool_results.append({
+                            "type": "function",
+                            "tool_call_id": tool_call_id,
+                            "content": json.dumps({"success": False, "error": str(func_error)})
                         })
 
-                # Llamar nuevamente a la API con los resultados de las funciones
-                completion_params["messages"] = messages
-                second_response = await asyncio.to_thread(
-                    client.chat.completions.create,
-                    **completion_params
+                # Enviar resultados de vuelta
+                second_request_body = {
+                    "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+                    "conversation": conv_id,
+                    "input": [{
+                        "role": "tool",
+                        "content": tool_results
+                    }]
+                }
+
+                logger.info("Enviando resultados de funciones")
+
+                second_response_raw = await asyncio.to_thread(
+                    requests.post,
+                    "https://api.openai.com/v1/responses",
+                    headers=headers,
+                    json=second_request_body,
+                    timeout=120
                 )
 
-                # Obtener la respuesta final del asistente
-                if second_response and second_response.choices and len(second_response.choices) > 0:
-                    final_message = second_response.choices[0].message.content
-                    logger.info(f"Respuesta final después de ejecutar funciones: {final_message}")
+                if second_response_raw.status_code == 200:
+                    second_response_json = second_response_raw.json()
+                    second_output = second_response_json.get("output", [])
 
-                    # Construir respuesta base
-                    response_parts = []
+                    if second_output:
+                        final_content = second_output[0].get("content", [])
+                        final_text = ""
 
-                    # Manejar caso donde content es None o vacío
-                    if final_message:
-                        response_parts.append({"text": {"value": final_message}})
-                    else:
-                        logger.warning("La respuesta después de funciones está vacía, usando mensaje por defecto")
-                        response_parts.append({"text": {"value": "Perfecto, he guardado tu información. Un representante se pondrá en contacto contigo pronto."}})
+                        # Extraer texto
+                        for item in final_content:
+                            if item.get("type") == "text":
+                                final_text += item.get("text", "")
 
-                    # Si hay sample_post con imagen, agregarlo a la respuesta
-                    if sample_post_data and sample_post_data.get("success"):
-                        image_b64 = sample_post_data.get("image_base64")
-                        instagram_caption = sample_post_data.get("instagram_caption", "")
-                        instagram_hashtags = sample_post_data.get("instagram_hashtags", "")
+                        logger.info(f"Respuesta final: {final_text}")
 
-                        if image_b64:
-                            logger.info("Agregando imagen del post de muestra a la respuesta")
-                            # Agregar la imagen como parte de la respuesta
-                            response_parts.append({
-                                "image": {
-                                    "base64": image_b64,
-                                    "caption": f"{instagram_caption}\n\n{instagram_hashtags}"
-                                }
-                            })
-                            # Agregar texto explicativo
-                            response_parts.append({
-                                "text": {"value": "👆 Este es un ejemplo del tipo de contenido que creamos para ti."}
-                            })
+                        # Construir respuesta
+                        response_parts = []
+
+                        if final_text:
+                            response_parts.append({"text": {"value": final_text}})
                         else:
-                            logger.warning("sample_post generado pero sin imagen")
+                            response_parts.append({"text": {"value": "Perfecto, un representante se pondrá en contacto contigo pronto."}})
 
-                    return response_parts
+                        # Agregar imagen si existe
+                        if sample_post_data and sample_post_data.get("success"):
+                            image_b64 = sample_post_data.get("image_base64")
+                            instagram_caption = sample_post_data.get("instagram_caption", "")
+                            instagram_hashtags = sample_post_data.get("instagram_hashtags", "")
 
+                            if image_b64:
+                                logger.info("Agregando imagen a la respuesta")
+                                response_parts.append({
+                                    "image": {
+                                        "base64": image_b64,
+                                        "caption": f"{instagram_caption}\n\n{instagram_hashtags}"
+                                    }
+                                })
+                                response_parts.append({
+                                    "text": {"value": "👆 Este es un ejemplo del tipo de contenido que creamos para ti."}
+                                })
+
+                        return response_parts
+                    else:
+                        return [{"text": {"value": "He guardado tu información. Te contactaremos pronto."}}]
                 else:
-                    logger.error("No se recibió respuesta después de ejecutar funciones")
+                    logger.error(f"Error en segunda llamada: {second_response_raw.status_code}")
                     return [{"text": {"value": "He guardado tu información. Te contactaremos pronto."}}]
 
-            # Si no hay tool_calls, es una respuesta normal
-            elif response_message.content:
-                assistant_message = response_message.content
-                logger.info(f"Respuesta recibida: {assistant_message}")
-                return [{"text": {"value": assistant_message}}]
+            # Si no hay tool_calls, respuesta normal
             else:
-                logger.error("No se recibió contenido ni tool_calls")
-                return "Error: respuesta vacía del asistente."
-        else:
-            logger.error("No se recibió respuesta válida de la API.")
-            return "Error al procesar la respuesta."
+                content_items = first_output.get("content", [])
+                response_text = ""
+
+                for item in content_items:
+                    if item.get("type") == "text":
+                        response_text += item.get("text", "")
+
+                logger.info(f"Respuesta recibida: {response_text}")
+                return [{"text": {"value": response_text}}]
+
+        # Fallback
+        logger.error("Formato de respuesta no reconocido")
+        return "Error: formato de respuesta inesperado"
 
     except Exception as e:
-        logger.error(f"Error al enviar el mensaje con conversation_id {conv_id}: {str(e)}")
+        logger.error(f"Error general: {str(e)}")
+        import traceback
+        logger.error(f"Traceback: {traceback.format_exc()}")
         return f"Error al enviar el mensaje: {str(e)}"
-
-
 async def transcribe_audio(public_audio_url, logger):
     """Transcribir el audio utilizando la API de OpenAI."""
     try:
