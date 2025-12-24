@@ -83,10 +83,10 @@ async def create_payment_link(
             after_completion={
                 "type": "redirect",
                 "redirect": {
-                    "url": "https://calaita.mx/pago/exito"
+                    "url": "https://agathoscreative.com/pago/exito"
                 }
             },
-            cancel_url="https://calaita.mx/pago/cancelado"
+            cancel_url="https://agathoscreative.com/pago/cancelado"
         )
 
         link_id = payment_link.id

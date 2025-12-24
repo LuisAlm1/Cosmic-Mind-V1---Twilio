@@ -21,10 +21,10 @@ ELEVEN_LABS_API_KEY = os.getenv("ELEVEN_LABS_API_KEY")
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
 # Directorios y URLs públicas para almacenar imágenes y audios
-PUBLIC_IMAGE_DIR = "/var/www/calaita/images/"
-PUBLIC_IMAGE_URL = "https://calaita.mx/images/"
-PUBLIC_AUDIO_DIR = "/var/www/calaita/audio/"
-PUBLIC_AUDIO_URL = "https://calaita.mx/audio/"
+PUBLIC_IMAGE_DIR = "/var/www/agathoscreative/images/"
+PUBLIC_IMAGE_URL = "https://agathoscreative.com/images/"
+PUBLIC_AUDIO_DIR = "/var/www/agathoscreative/audio/"
+PUBLIC_AUDIO_URL = "https://agathoscreative.com/audio/"
 
 # Asegurarse de que las carpetas públicas existan y manejar permisos
 os.makedirs(PUBLIC_IMAGE_DIR, exist_ok=True)
