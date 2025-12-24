@@ -61,48 +61,46 @@ IMPORTANTE: El sistema inyecta el WhatsApp automáticamente. TÚ SOLO llama save
 Sé breve, profesional y EJECUTA la función de guardar en cuanto confirmen - no pidas permiso para guardar."""
 
 
-# Definiciones de herramientas para OpenAI Function Calling
+# Definiciones de herramientas para OpenAI Function Calling (formato Responses API)
 SALES_TOOLS = [
     {
+        "name": "save_client_info_to_sheets",
         "type": "function",
-        "function": {
-            "name": "save_client_info_to_sheets",
-            "description": "Guarda la información completa del cliente en Google Sheets cuando confirman que quieren ser contactados. NO necesitas pedir el WhatsApp, el sistema lo obtiene automáticamente.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "cliente": {
-                        "type": "string",
-                        "description": "Nombre del negocio o marca"
-                    },
-                    "tipo": {
-                        "type": "string",
-                        "enum": ["Servicio", "Producto", "Personal", "Inmobiliaria"],
-                        "description": "Tipo de negocio del cliente"
-                    },
-                    "recurrencia": {
-                        "type": "integer",
-                        "description": "Frecuencia de publicación deseada: 1=Diario, 2=Cada 2 días, 3=Cada 3 días, 7=Semanal. Default 3 si no especificaron.",
-                        "minimum": 1,
-                        "maximum": 30
-                    },
-                    "notas": {
-                        "type": "string",
-                        "description": "Notas especiales que el cliente mencionó. Puede estar vacío si no dio detalles."
-                    },
-                    "background": {
-                        "type": "string",
-                        "description": "Descripción del negocio: qué hacen, servicios/productos. Basado en lo que el cliente te dijo."
-                    },
-                    "personas": {
-                        "type": "integer",
-                        "description": "Número de personas (solo para tipo Personal como influencers, bandas musicales, etc.)",
-                        "minimum": 1
-                    }
+        "description": "Guarda la información completa del cliente en Google Sheets cuando confirman que quieren ser contactados. NO necesitas pedir el WhatsApp, el sistema lo obtiene automáticamente.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "cliente": {
+                    "type": "string",
+                    "description": "Nombre del negocio o marca"
                 },
-                "required": ["cliente", "tipo", "background"],
-                "additionalProperties": False
-            }
+                "tipo": {
+                    "type": "string",
+                    "enum": ["Servicio", "Producto", "Personal", "Inmobiliaria"],
+                    "description": "Tipo de negocio del cliente"
+                },
+                "recurrencia": {
+                    "type": "integer",
+                    "description": "Frecuencia de publicación deseada: 1=Diario, 2=Cada 2 días, 3=Cada 3 días, 7=Semanal. Default 3 si no especificaron.",
+                    "minimum": 1,
+                    "maximum": 30
+                },
+                "notas": {
+                    "type": "string",
+                    "description": "Notas especiales que el cliente mencionó. Puede estar vacío si no dio detalles."
+                },
+                "background": {
+                    "type": "string",
+                    "description": "Descripción del negocio: qué hacen, servicios/productos. Basado en lo que el cliente te dijo."
+                },
+                "personas": {
+                    "type": "integer",
+                    "description": "Número de personas (solo para tipo Personal como influencers, bandas musicales, etc.)",
+                    "minimum": 1
+                }
+            },
+            "required": ["cliente", "tipo", "background"],
+            "additionalProperties": False
         }
     }
 ]
