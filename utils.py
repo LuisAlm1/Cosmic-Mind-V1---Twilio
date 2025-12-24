@@ -150,8 +150,73 @@ async def send_to_assistant(
 
         logger.info(f"Contenido que se enviará: {json.dumps(user_message_content, indent=2)}")
 
-        # Preparar mensajes para la API de Responses
-        messages = [{"role": "user", "content": user_message_content}]
+        # ===== RECUPERAR HISTORIAL DE MENSAJES PARA MANTENER CONTEXTO =====
+        messages = []
+
+        if conv_id:
+            try:
+                from database import get_session, Message, Conversation
+                from sqlalchemy import select
+
+                async with get_session() as session:
+                    # Obtener la conversación
+                    conv_result = await session.execute(
+                        select(Conversation).filter_by(conversation_id=conv_id)
+                    )
+                    conversation = conv_result.scalars().first()
+
+                    if conversation:
+                        # Recuperar mensajes previos de esta conversación (últimos 20 para no exceder tokens)
+                        messages_result = await session.execute(
+                            select(Message)
+                            .filter_by(conversation_id=conversation.id)
+                            .order_by(Message.created_at.asc())
+                            .limit(20)
+                        )
+                        previous_messages = messages_result.scalars().all()
+
+                        # Construir historial de mensajes
+                        for idx, msg in enumerate(previous_messages):
+                            # Determinar el rol basado en el patrón del message_id:
+                            # - UUIDs (36 chars con guiones) = mensajes del asistente
+                            # - IDs de Twilio (empiezan con SM o MM) = mensajes del usuario
+                            # - Como fallback: alternar (índices pares = user, impares = assistant)
+
+                            message_id = msg.message_id
+
+                            # Detectar UUID: formato xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx (36 caracteres)
+                            is_uuid = (
+                                len(message_id) == 36 and
+                                message_id.count('-') == 4 and
+                                all(c in '0123456789abcdefABCDEF-' for c in message_id)
+                            )
+
+                            # Detectar IDs de Twilio
+                            is_twilio = message_id.startswith(('SM', 'MM', 'WA'))
+
+                            if is_uuid:
+                                role = "assistant"
+                            elif is_twilio:
+                                role = "user"
+                            else:
+                                # Fallback: alternar user/assistant
+                                role = "user" if idx % 2 == 0 else "assistant"
+
+                            messages.append({
+                                "role": role,
+                                "content": msg.message_content
+                            })
+
+                        logger.info(f"Recuperados {len(previous_messages)} mensajes previos para contexto")
+                    else:
+                        logger.warning(f"No se encontró conversación con ID: {conv_id}")
+
+            except Exception as e:
+                logger.error(f"Error al recuperar historial de mensajes: {e}")
+                # Continuar sin historial en caso de error
+
+        # Agregar el mensaje actual del usuario
+        messages.append({"role": "user", "content": user_message_content})
 
         # Realizar llamada a Responses API con conversation_id
         completion_params = {
@@ -160,11 +225,11 @@ async def send_to_assistant(
             "store": True  # Guardar en conversation history
         }
 
-        # Agregar conversation_id si existe
+        # Agregar conversation_id en metadata para tracking
         if conv_id:
             completion_params["metadata"] = {"conversation_id": conv_id}
 
-        logger.info(f"Llamando a Responses API con conversation_id: {conv_id}")
+        logger.info(f"Llamando a Responses API con conversation_id: {conv_id} y {len(messages)} mensajes en el historial")
 
         # Llamar a la API de forma asíncrona
         response = await asyncio.to_thread(
