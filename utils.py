@@ -133,6 +133,8 @@ async def send_to_assistant(
         if public_media_url and media_type and media_type.startswith("image/"):
             logger.info(f"Procesando imagen. URL: {public_media_url}")
             user_message_content.append({"type": "input_image", "image_url": {"url": public_media_url}})
+            # Agregar notificación de texto para que el asistente sepa la URL de la imagen
+            user_message_content.append({"type": "input_text", "text": f"[IMAGEN RECIBIDA: {public_media_url}]"})
 
         # Procesar audio
         elif public_media_url and media_type and media_type.startswith("audio/"):

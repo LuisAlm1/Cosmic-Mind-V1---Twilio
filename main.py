@@ -403,55 +403,10 @@ async def procesar_mensaje(form):
                     to_number=from_number
                 )
 
-            # Enviar imágenes si existen
-            if response_images:
-                import base64
-                import os
-                from datetime import datetime
-
-                for img_data in response_images:
-                    try:
-                        # Guardar imagen en el directorio público
-                        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                        img_filename = f"sample_post_{timestamp}.png"
-                        img_path = os.path.join(PUBLIC_IMAGE_DIR, img_filename)
-
-                        # Decodificar y guardar
-                        img_bytes = base64.b64decode(img_data['base64'])
-                        img_size = len(img_bytes)
-                        app.logger.info(f"Imagen decodificada: {img_size} bytes ({img_size / 1024 / 1024:.2f} MB)")
-
-                        with open(img_path, 'wb') as f:
-                            f.write(img_bytes)
-
-                        # Verificar que el archivo se guardó correctamente
-                        if os.path.exists(img_path):
-                            saved_size = os.path.getsize(img_path)
-                            app.logger.info(f"Archivo guardado verificado: {img_path}, tamaño en disco: {saved_size} bytes")
-                            if saved_size == 0:
-                                app.logger.error(f"ADVERTENCIA: Archivo guardado tiene 0 bytes!")
-                        else:
-                            app.logger.error(f"ERROR: Archivo no existe después de guardarlo: {img_path}")
-
-                        # Construir URL pública
-                        img_url = f"{PUBLIC_IMAGE_URL}{img_filename}"
-
-                        app.logger.info(f"Imagen guardada en: {img_path}, URL: {img_url}")
-
-                        # Log para debugging
-                        caption_text = img_data.get('caption', '')
-                        app.logger.info(f"Caption a enviar: {repr(caption_text)}")
-                        app.logger.info(f"Media URL a enviar: {repr(img_url)}")
-
-                        # Enviar imagen via WhatsApp
-                        await send_twilio_message(
-                            message_body=caption_text,
-                            to_number=from_number,
-                            media_url=img_url
-                        )
-
-                    except Exception as img_error:
-                        app.logger.error(f"Error enviando imagen: {img_error}")
+            # DESHABILITADO: Ya no enviamos imágenes automáticamente
+            # El representante enviará el post de muestra manualmente
+            # if response_images:
+            #     ... código de envío de imágenes comentado ...
     except Exception as e:
         app.logger.error(f"Error en el procesamiento con el asistente: {e}")
         response_text = "Lo siento, hubo un error al procesar tu mensaje. Inténtalo más tarde."
