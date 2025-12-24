@@ -418,8 +418,20 @@ async def procesar_mensaje(form):
 
                         # Decodificar y guardar
                         img_bytes = base64.b64decode(img_data['base64'])
+                        img_size = len(img_bytes)
+                        app.logger.info(f"Imagen decodificada: {img_size} bytes ({img_size / 1024 / 1024:.2f} MB)")
+
                         with open(img_path, 'wb') as f:
                             f.write(img_bytes)
+
+                        # Verificar que el archivo se guardó correctamente
+                        if os.path.exists(img_path):
+                            saved_size = os.path.getsize(img_path)
+                            app.logger.info(f"Archivo guardado verificado: {img_path}, tamaño en disco: {saved_size} bytes")
+                            if saved_size == 0:
+                                app.logger.error(f"ADVERTENCIA: Archivo guardado tiene 0 bytes!")
+                        else:
+                            app.logger.error(f"ERROR: Archivo no existe después de guardarlo: {img_path}")
 
                         # Construir URL pública
                         img_url = f"{PUBLIC_IMAGE_URL}{img_filename}"
@@ -481,7 +493,31 @@ async def check_existing_message(message_sid):
         result = await session.execute(select(Message).filter_by(message_id=message_sid))
         return result.scalar_one_or_none()
 
-async def send_twilio_message(message_body, to_number, media_url=None):
+async def verify_media_url_accessible(media_url, logger, timeout=10):
+    """
+    Verifica que la URL de media sea accesible antes de enviarla a Twilio.
+    Retorna (is_accessible, status_code, content_length, error_msg)
+    """
+    import aiohttp
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.head(media_url, timeout=aiohttp.ClientTimeout(total=timeout)) as response:
+                content_length = response.headers.get('Content-Length', 'unknown')
+                content_type = response.headers.get('Content-Type', 'unknown')
+                logger.info(f"URL verification: {media_url} -> status={response.status}, content_length={content_length}, content_type={content_type}")
+                if response.status == 200:
+                    return (True, response.status, content_length, None)
+                else:
+                    return (False, response.status, content_length, f"HTTP {response.status}")
+    except asyncio.TimeoutError:
+        logger.error(f"URL verification timeout for: {media_url}")
+        return (False, None, None, "Timeout")
+    except Exception as e:
+        logger.error(f"URL verification error for {media_url}: {str(e)}")
+        return (False, None, None, str(e))
+
+
+async def send_twilio_message(message_body, to_number, media_url=None, retry_count=0, max_retries=1):
     """Enviar un mensaje (texto o multimedia) a través de la API de Twilio."""
     try:
         client = Client(twilio_sid, twilio_token)
@@ -489,6 +525,21 @@ async def send_twilio_message(message_body, to_number, media_url=None):
 
         app.logger.info(f"send_twilio_message - media_url recibida: {repr(media_url)}")
         app.logger.info(f"send_twilio_message - número de partes del mensaje: {len(messages)}")
+
+        # Verificar accesibilidad de la URL de media antes de enviar
+        if media_url:
+            is_accessible, status_code, content_length, error_msg = await verify_media_url_accessible(media_url, app.logger)
+            if not is_accessible:
+                app.logger.warning(f"Media URL no accesible: {media_url} - {error_msg}")
+                if retry_count < max_retries:
+                    app.logger.info(f"Reintentando en 2 segundos... (intento {retry_count + 1}/{max_retries})")
+                    await asyncio.sleep(2)
+                    return await send_twilio_message(message_body, to_number, media_url, retry_count + 1, max_retries)
+                else:
+                    app.logger.error(f"Media URL sigue inaccesible después de {max_retries} reintentos. Enviando sin media.")
+                    media_url = None  # Enviar sin imagen si no es accesible
+            else:
+                app.logger.info(f"Media URL verificada: accesible, {content_length} bytes")
 
         for i, part in enumerate(messages):
             if media_url:
