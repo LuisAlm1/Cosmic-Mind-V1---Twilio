@@ -127,12 +127,12 @@ async def send_to_assistant(
 
         if content.strip():
             logger.info("Agregando contenido de texto al mensaje.")
-            user_message_content.append({"type": "text", "text": content.strip()})
+            user_message_content.append({"type": "input_text", "text": content.strip()})
 
         # Procesar imagen
         if public_media_url and media_type and media_type.startswith("image/"):
             logger.info(f"Procesando imagen. URL: {public_media_url}")
-            user_message_content.append({"type": "image_url", "image_url": {"url": public_media_url}})
+            user_message_content.append({"type": "input_image", "image_url": {"url": public_media_url}})
 
         # Procesar audio
         elif public_media_url and media_type and media_type.startswith("audio/"):
@@ -141,7 +141,7 @@ async def send_to_assistant(
             transcribed_text = await transcribe_audio(public_media_url, logger)
             if transcribed_text:
                 logger.info(f"Texto transcrito: {transcribed_text}")
-                user_message_content.append({"type": "text", "text": f"Mensaje de audio: {transcribed_text}"})
+                user_message_content.append({"type": "input_text", "text": f"Mensaje de audio: {transcribed_text}"})
             else:
                 return "Error al transcribir el audio."
 
