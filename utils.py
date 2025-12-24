@@ -300,7 +300,131 @@ async def send_to_assistant(
         sample_post_data = None
 
         # ===== MANEJAR FUNCTION CALLING =====
-        if isinstance(first_output, dict) and first_output.get("type") == "message":
+        # Responses API devuelve type="function_call" directamente
+        if isinstance(first_output, dict) and first_output.get("type") == "function_call":
+            logger.info("El asistente quiere llamar una función")
+
+            # Extraer datos del function_call
+            function_name = first_output.get("name")
+            function_args_str = first_output.get("arguments", "{}")
+            tool_call_id = first_output.get("call_id")  # Responses API usa "call_id"
+
+            logger.info(f"Ejecutando: {function_name}")
+
+            try:
+                function_args = json.loads(function_args_str)
+
+                if function_name in function_map:
+                    function_to_call = function_map[function_name]
+
+                    # Inyectar WhatsApp
+                    if function_name == "save_client_info_to_sheets" and from_number:
+                        function_args["whatsapp"] = from_number
+                        logger.info(f"WhatsApp inyectado: {from_number}")
+
+                    # Ejecutar
+                    function_response = function_to_call(**function_args)
+
+                    if inspect.iscoroutinefunction(function_to_call):
+                        function_response = await function_response
+
+                    logger.info(f"Resultado: {json.dumps(function_response, ensure_ascii=False)[:300]}")
+
+                    # Guardar sample_post
+                    if isinstance(function_response, dict) and "sample_post" in function_response:
+                        sample_post_data = function_response.get("sample_post")
+                        logger.info("Sample post detectado")
+
+                        # Versión simplificada
+                        simplified_response = {
+                            "success": function_response.get("success"),
+                            "message": function_response.get("message"),
+                            "sample_generated": True
+                        }
+                    else:
+                        simplified_response = function_response
+
+                    # Preparar resultado para enviar de vuelta
+                    tool_result = {
+                        "type": "function_call_output",
+                        "call_id": tool_call_id,
+                        "output": json.dumps(simplified_response, ensure_ascii=False)
+                    }
+                else:
+                    logger.error(f"Función no encontrada: {function_name}")
+                    tool_result = {
+                        "type": "function_call_output",
+                        "call_id": tool_call_id,
+                        "output": json.dumps({"success": False, "error": "Función no disponible"})
+                    }
+
+            except Exception as func_error:
+                logger.error(f"Error ejecutando función: {func_error}")
+                tool_result = {
+                    "type": "function_call_output",
+                    "call_id": tool_call_id,
+                    "output": json.dumps({"success": False, "error": str(func_error)})
+                }
+
+            # Enviar resultado de vuelta
+            second_request_body = {
+                "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+                "conversation": openai_conversation_id,
+                "input": [tool_result]
+            }
+
+            logger.info("Enviando resultado de función")
+
+            second_response_raw = await asyncio.to_thread(
+                requests.post,
+                "https://api.openai.com/v1/responses",
+                headers=headers,
+                json=second_request_body,
+                timeout=120
+            )
+
+            if second_response_raw.status_code == 200:
+                second_response_json = second_response_raw.json()
+                second_output = second_response_json.get("output", [])
+
+                if second_output:
+                    second_message = second_output[0] if isinstance(second_output, list) else second_output
+
+                    # Extraer texto de la segunda respuesta
+                    response_parts = []
+                    content_items = second_message.get("content", [])
+
+                    for item in content_items:
+                        if item.get("type") == "output_text":
+                            response_parts.append({"text": {"value": item.get("text", "")}})
+
+                    # Agregar imagen si hay sample_post
+                    if sample_post_data:
+                        image_b64 = sample_post_data.get("image_base64")
+                        instagram_caption = sample_post_data.get("instagram_caption", "")
+                        instagram_hashtags = sample_post_data.get("instagram_hashtags", "")
+
+                        if image_b64:
+                            logger.info("Agregando imagen a la respuesta")
+                            response_parts.append({
+                                "image": {
+                                    "base64": image_b64,
+                                    "caption": f"{instagram_caption}\n\n{instagram_hashtags}"
+                                }
+                            })
+                            response_parts.append({
+                                "text": {"value": "👆 Este es un ejemplo del tipo de contenido que creamos para ti."}
+                            })
+
+                    return response_parts
+                else:
+                    return [{"text": {"value": "He guardado tu información. Te contactaremos pronto."}}]
+            else:
+                logger.error(f"Error en segunda llamada: {second_response_raw.status_code}")
+                return [{"text": {"value": "He guardado tu información. Te contactaremos pronto."}}]
+
+        # Si es un mensaje normal (no function call)
+        elif isinstance(first_output, dict) and first_output.get("type") == "message":
             tool_calls = first_output.get("tool_calls", [])
 
             if tool_calls:
