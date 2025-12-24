@@ -167,14 +167,14 @@ async def send_to_assistant(
                     conversation = conv_result.scalars().first()
 
                     if conversation:
-                        # Recuperar mensajes previos de esta conversación (últimos 20 para no exceder tokens)
+                        # Recuperar mensajes previos de esta conversación (últimos 10 para no exceder tokens)
                         messages_result = await session.execute(
                             select(Message)
                             .filter_by(conversation_id=conversation.id)
-                            .order_by(Message.created_at.asc())
-                            .limit(20)
+                            .order_by(Message.created_at.desc())
+                            .limit(10)
                         )
-                        previous_messages = messages_result.scalars().all()
+                        previous_messages = list(reversed(messages_result.scalars().all()))
 
                         # Si hay mensajes previos, no es el primer mensaje
                         if previous_messages:
@@ -295,17 +295,26 @@ async def send_to_assistant(
 
                             logger.info(f"Resultado de {function_name}: {json.dumps(function_response, ensure_ascii=False)[:300]}")
 
-                            # Si hay sample_post en la respuesta, guardarlo
+                            # Si hay sample_post en la respuesta, guardarlo Y eliminarlo del historial
                             if isinstance(function_response, dict) and "sample_post" in function_response:
                                 sample_post_data = function_response.get("sample_post")
                                 logger.info("Post de muestra detectado en la respuesta")
 
-                            # Agregar el resultado de la función al historial
+                                # Crear versión simplificada sin sample_post para el historial
+                                simplified_response = {
+                                    "success": function_response.get("success"),
+                                    "message": function_response.get("message"),
+                                    "sample_generated": True  # Solo indicamos que se generó
+                                }
+                            else:
+                                simplified_response = function_response
+
+                            # Agregar el resultado SIMPLIFICADO de la función al historial
                             messages.append({
                                 "role": "tool",
                                 "tool_call_id": tool_call.id,
                                 "name": function_name,
-                                "content": json.dumps(function_response, ensure_ascii=False)
+                                "content": json.dumps(simplified_response, ensure_ascii=False)
                             })
                         except Exception as func_error:
                             logger.error(f"Error ejecutando función {function_name}: {func_error}")
