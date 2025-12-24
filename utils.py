@@ -257,8 +257,16 @@ async def send_to_assistant(
                 tool_results = []
 
                 for tool_call in tool_calls:
-                    function_name = tool_call.get("function", {}).get("name")
-                    function_args_str = tool_call.get("function", {}).get("arguments", "{}")
+                    # Soporte para ambos formatos: Responses API y Chat Completions API
+                    if "function" in tool_call:
+                        # Formato Chat Completions: {"function": {"name": "...", "arguments": "..."}}
+                        function_name = tool_call.get("function", {}).get("name")
+                        function_args_str = tool_call.get("function", {}).get("arguments", "{}")
+                    else:
+                        # Formato Responses API: {"name": "...", "arguments": "..."}
+                        function_name = tool_call.get("name")
+                        function_args_str = tool_call.get("arguments", "{}")
+
                     tool_call_id = tool_call.get("id")
 
                     logger.info(f"Ejecutando: {function_name}")
