@@ -151,8 +151,9 @@ async def send_to_assistant(
 
         logger.info(f"Contenido a enviar: {json.dumps(user_message_content, indent=2)}")
 
-        # ===== VERIFICAR SI ES PRIMER MENSAJE =====
+        # ===== VERIFICAR SI ES PRIMER MENSAJE Y OBTENER OPENAI CONVERSATION ID =====
         is_first_message = True
+        openai_conversation_id = None
 
         if conv_id:
             try:
@@ -172,10 +173,58 @@ async def send_to_assistant(
                         )
                         message_count = count_result.scalar()
                         is_first_message = (message_count == 0)
-                        logger.info(f"Mensajes en conversación: {message_count}, primer_mensaje: {is_first_message}")
+
+                        # Obtener openai_conversation_id si ya existe
+                        openai_conversation_id = conversation.metadata.get("openai_conversation_id") if conversation.metadata else None
+
+                        logger.info(f"Mensajes en conversación: {message_count}, primer_mensaje: {is_first_message}, openai_conv_id: {openai_conversation_id}")
 
             except Exception as e:
                 logger.error(f"Error verificando primer mensaje: {e}")
+
+        # ===== CREAR CONVERSACIÓN EN OPENAI SI ES PRIMER MENSAJE =====
+        if is_first_message and not openai_conversation_id:
+            logger.info("Creando nueva conversación en OpenAI...")
+            headers = {
+                "Authorization": f"Bearer {os.getenv('OPENAI_API_KEY')}",
+                "Content-Type": "application/json"
+            }
+
+            try:
+                create_conv_response = await asyncio.to_thread(
+                    requests.post,
+                    "https://api.openai.com/v1/conversations",
+                    headers=headers,
+                    json={},
+                    timeout=30
+                )
+
+                if create_conv_response.status_code == 200:
+                    conv_data = create_conv_response.json()
+                    openai_conversation_id = conv_data.get("id")
+                    logger.info(f"Conversación creada en OpenAI: {openai_conversation_id}")
+
+                    # Guardar el openai_conversation_id en nuestra base de datos
+                    if conv_id:
+                        async with get_session() as session:
+                            conv_result = await session.execute(
+                                select(Conversation).filter_by(conversation_id=conv_id)
+                            )
+                            conversation = conv_result.scalars().first()
+                            if conversation:
+                                if not conversation.metadata:
+                                    conversation.metadata = {}
+                                conversation.metadata["openai_conversation_id"] = openai_conversation_id
+                                await session.commit()
+                                logger.info(f"OpenAI conversation_id guardado en DB: {openai_conversation_id}")
+                else:
+                    error_data = create_conv_response.text
+                    logger.error(f"Error creando conversación en OpenAI ({create_conv_response.status_code}): {error_data}")
+                    return f"Error al crear conversación: {create_conv_response.status_code}"
+
+            except Exception as e:
+                logger.error(f"Excepción al crear conversación en OpenAI: {e}")
+                return f"Error al crear conversación: {str(e)}"
 
         # ===== CONSTRUIR INPUT PARA /v1/responses =====
         from sales_tools_definitions import SALES_SYSTEM_PROMPT, SALES_TOOLS
@@ -199,7 +248,7 @@ async def send_to_assistant(
         # Construir body para /v1/responses
         request_body = {
             "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-            "conversation": conv_id,  # CLAVE: esto mantiene el contexto
+            "conversation": openai_conversation_id,  # CLAVE: usar el ID de OpenAI
             "input": input_messages
         }
 
@@ -208,7 +257,7 @@ async def send_to_assistant(
             request_body["tools"] = SALES_TOOLS
             request_body["tool_choice"] = "auto"
 
-        logger.info(f"POST /v1/responses con conversation: {conv_id}")
+        logger.info(f"POST /v1/responses con conversation: {openai_conversation_id}")
 
         # Headers
         headers = {
@@ -329,7 +378,7 @@ async def send_to_assistant(
                 # Enviar resultados de vuelta
                 second_request_body = {
                     "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-                    "conversation": conv_id,
+                    "conversation": openai_conversation_id,
                     "input": [{
                         "role": "tool",
                         "content": tool_results
