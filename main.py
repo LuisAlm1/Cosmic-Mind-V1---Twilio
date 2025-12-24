@@ -344,16 +344,27 @@ async def procesar_mensaje(form):
             to_number=from_number
         )
 
-        # Extraer texto de la respuesta del asistente
+        # Extraer texto e imágenes de la respuesta del asistente
         response_text = ''
+        response_images = []
+
         if isinstance(response, list):
             for item in response:
-                if isinstance(item, dict) and 'text' in item:
-                    # Check if text is a dict with 'value' key (Responses API format)
-                    if isinstance(item['text'], dict) and 'value' in item['text']:
-                        response_text += item['text']['value']
-                    else:
-                        response_text += str(item['text'])
+                if isinstance(item, dict):
+                    # Extraer texto
+                    if 'text' in item:
+                        if isinstance(item['text'], dict) and 'value' in item['text']:
+                            response_text += item['text']['value']
+                        else:
+                            response_text += str(item['text'])
+                    # Extraer imágenes
+                    elif 'image' in item:
+                        image_data = item['image']
+                        response_images.append({
+                            'base64': image_data.get('base64'),
+                            'caption': image_data.get('caption', '')
+                        })
+                        app.logger.info("Imagen detectada en la respuesta")
                 elif hasattr(item, 'text') and hasattr(item.text, 'value'):
                     response_text += item.text.value
                 elif hasattr(item, 'value'):
@@ -385,10 +396,45 @@ async def procesar_mensaje(form):
                     to_number=from_number
                 )
         else:
-            await send_twilio_message(
-                message_body=response_text,
-                to_number=from_number
-            )
+            # Enviar mensaje de texto
+            if response_text:
+                await send_twilio_message(
+                    message_body=response_text,
+                    to_number=from_number
+                )
+
+            # Enviar imágenes si existen
+            if response_images:
+                import base64
+                import os
+                from datetime import datetime
+
+                for img_data in response_images:
+                    try:
+                        # Guardar imagen en el directorio público
+                        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                        img_filename = f"sample_post_{timestamp}.png"
+                        img_path = os.path.join(PUBLIC_IMAGE_DIR, img_filename)
+
+                        # Decodificar y guardar
+                        img_bytes = base64.b64decode(img_data['base64'])
+                        with open(img_path, 'wb') as f:
+                            f.write(img_bytes)
+
+                        # Construir URL pública
+                        img_url = f"{PUBLIC_IMAGE_URL}/{img_filename}"
+
+                        app.logger.info(f"Imagen guardada en: {img_path}, URL: {img_url}")
+
+                        # Enviar imagen via WhatsApp
+                        await send_twilio_message(
+                            message_body=img_data.get('caption', ''),
+                            to_number=from_number,
+                            media_url=img_url
+                        )
+
+                    except Exception as img_error:
+                        app.logger.error(f"Error enviando imagen: {img_error}")
     except Exception as e:
         app.logger.error(f"Error en el procesamiento con el asistente: {e}")
         response_text = "Lo siento, hubo un error al procesar tu mensaje. Inténtalo más tarde."

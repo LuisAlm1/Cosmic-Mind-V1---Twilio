@@ -266,6 +266,9 @@ async def send_to_assistant(
                 # Agregar el mensaje del asistente (con tool_calls) al historial
                 messages.append(response_message)
 
+                # Variable para guardar sample_post si se genera
+                sample_post_data = None
+
                 # Ejecutar cada función solicitada
                 for tool_call in response_message.tool_calls:
                     function_name = tool_call.function.name
@@ -277,6 +280,12 @@ async def send_to_assistant(
                     if function_name in function_map:
                         try:
                             function_to_call = function_map[function_name]
+
+                            # INYECTAR WHATSAPP AUTOMÁTICAMENTE para save_client_info_to_sheets
+                            if function_name == "save_client_info_to_sheets" and from_number:
+                                function_args["whatsapp"] = from_number
+                                logger.info(f"WhatsApp inyectado automáticamente: {from_number}")
+
                             # Llamar la función con los argumentos
                             function_response = function_to_call(**function_args)
 
@@ -284,7 +293,12 @@ async def send_to_assistant(
                             if inspect.iscoroutinefunction(function_to_call):
                                 function_response = await function_response
 
-                            logger.info(f"Resultado de {function_name}: {function_response}")
+                            logger.info(f"Resultado de {function_name}: {json.dumps(function_response, ensure_ascii=False)[:300]}")
+
+                            # Si hay sample_post en la respuesta, guardarlo
+                            if isinstance(function_response, dict) and "sample_post" in function_response:
+                                sample_post_data = function_response.get("sample_post")
+                                logger.info("Post de muestra detectado en la respuesta")
 
                             # Agregar el resultado de la función al historial
                             messages.append({
@@ -322,12 +336,40 @@ async def send_to_assistant(
                     final_message = second_response.choices[0].message.content
                     logger.info(f"Respuesta final después de ejecutar funciones: {final_message}")
 
+                    # Construir respuesta base
+                    response_parts = []
+
                     # Manejar caso donde content es None o vacío
                     if final_message:
-                        return [{"text": {"value": final_message}}]
+                        response_parts.append({"text": {"value": final_message}})
                     else:
                         logger.warning("La respuesta después de funciones está vacía, usando mensaje por defecto")
-                        return [{"text": {"value": "Perfecto, he guardado tu información. Un ingeniero se pondrá en contacto contigo pronto para finalizar el proceso."}}]
+                        response_parts.append({"text": {"value": "Perfecto, he guardado tu información. Un representante se pondrá en contacto contigo pronto."}})
+
+                    # Si hay sample_post con imagen, agregarlo a la respuesta
+                    if sample_post_data and sample_post_data.get("success"):
+                        image_b64 = sample_post_data.get("image_base64")
+                        instagram_caption = sample_post_data.get("instagram_caption", "")
+                        instagram_hashtags = sample_post_data.get("instagram_hashtags", "")
+
+                        if image_b64:
+                            logger.info("Agregando imagen del post de muestra a la respuesta")
+                            # Agregar la imagen como parte de la respuesta
+                            response_parts.append({
+                                "image": {
+                                    "base64": image_b64,
+                                    "caption": f"{instagram_caption}\n\n{instagram_hashtags}"
+                                }
+                            })
+                            # Agregar texto explicativo
+                            response_parts.append({
+                                "text": {"value": "👆 Este es un ejemplo del tipo de contenido que creamos para ti."}
+                            })
+                        else:
+                            logger.warning("sample_post generado pero sin imagen")
+
+                    return response_parts
+
                 else:
                     logger.error("No se recibió respuesta después de ejecutar funciones")
                     return [{"text": {"value": "He guardado tu información. Te contactaremos pronto."}}]

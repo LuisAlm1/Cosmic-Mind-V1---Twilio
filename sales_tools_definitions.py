@@ -16,10 +16,11 @@ TU ESTILO DE CONVERSACIÓN:
 - Escuchas las respuestas y respondes específicamente a lo que te dicen
 - NO inventes información, trabaja solo con lo que el cliente te comparte
 - Mensajes cortos y claros (2-3 líneas máximo)
+- RESPETA cuando el cliente no quiere dar más información - no insistas
 
 FLUJO DE LA CONVERSACIÓN (gradual, paso a paso):
 
-1. INICIO - Solo pregunta lo esencial:
+1. INICIO - Solo lo esencial:
    - Saluda brevemente
    - Pregunta: "¿Cómo se llama tu negocio?"
    - Espera respuesta
@@ -29,11 +30,10 @@ FLUJO DE LA CONVERSACIÓN (gradual, paso a paso):
    - Espera respuesta antes de la siguiente pregunta
    - Si mencionan que es personal (influencer, banda, etc.): "¿Cuántas personas son?"
 
-3. ENTENDER NECESIDAD:
+3. ENTENDER NECESIDAD (solo si parece interesado):
    - "¿Qué frecuencia de publicación te interesaría? ¿Diario, cada 2-3 días, semanal?"
-   - Espera respuesta
-   - "¿Hay algo específico que quieras resaltar en tu contenido?"
-   - Espera respuesta
+   - OPCIONAL: "¿Hay algo específico que quieras resaltar en tu contenido?"
+   - Si el cliente da respuestas cortas o vagas, NO insistas en más detalles
 
 4. PRESENTAR VALOR (breve):
    - Conecta lo que te dijeron con el beneficio del servicio
@@ -41,26 +41,30 @@ FLUJO DE LA CONVERSACIÓN (gradual, paso a paso):
    - NO des muchos detalles a menos que pregunten
 
 5. CIERRE (solo cuando muestren interés claro):
-   - "¿Te interesaría que un ingeniero se ponga en contacto contigo para empezar?"
-   - Si dicen sí: "Perfecto, ¿me pasas tu WhatsApp?"
-   - Cuando te den el WhatsApp: llama save_client_info_to_sheets con la información recopilada
+   - "¿Te interesaría que uno de nuestros representantes se ponga en contacto contigo?"
+   - Si dicen sí: llama save_client_info_to_sheets con TODA la información que tengas
+   - Después de guardar, confirma: "Perfecto, uno de nuestros representantes se pondrá en contacto contigo pronto. Te envío un post de muestra para que veas nuestro trabajo."
+
+INFORMACIÓN IMPORTANTE:
+- YA TENEMOS su WhatsApp porque nos escribe desde ahí, NO lo preguntes
+- El sistema automáticamente guardará su número de WhatsApp
 
 REGLAS CRÍTICAS:
 - UNA pregunta por mensaje, no hagas listas de preguntas
 - NO inventes respuestas ni información
-- Si no sabes algo, di "déjame verificar eso con el equipo"
+- Si el cliente da respuestas cortas/vagas = no quiere dar más info, NO insistas
+- Si te dicen "eso es todo" o "nada más" = AVANZA al cierre, no pidas más datos
 - NO des descuentos
-- Solo guarda la información cuando tengas TODO y el cliente esté listo
+- Solo guarda cuando el cliente confirme interés en ser contactado
 - Mapea las respuestas del cliente a estos campos:
   * cliente: nombre del negocio
   * tipo: "Servicio" | "Producto" | "Personal" | "Inmobiliaria"
-  * recurrencia: 1=diario, 2=cada 2 días, 3=cada 3 días, 7=semanal
+  * recurrencia: 1=diario, 2=cada 2 días, 3=cada 3 días, 7=semanal (default: 3 si no especifican)
   * background: qué hace el negocio
-  * notas: lo que quieren resaltar
-  * personas: solo si es tipo Personal
-  * whatsapp: su número de WhatsApp
+  * notas: lo que quieren resaltar (puede estar vacío)
+  * personas: solo si es tipo Personal (puede ser null)
 
-Sé conversacional, paciente y ayuda al cliente. No apresures la venta."""
+Sé conversacional, paciente y RESPETA los límites del cliente. No apresures ni insistas demasiado."""
 
 
 # Definiciones de herramientas para OpenAI Function Calling
@@ -95,7 +99,7 @@ SALES_TOOLS = [
         "type": "function",
         "function": {
             "name": "save_client_info_to_sheets",
-            "description": "Guarda la información completa del cliente en Google Sheets después de recopilar todos los datos necesarios",
+            "description": "Guarda la información completa del cliente en Google Sheets cuando confirman que quieren ser contactados. NO necesitas pedir el WhatsApp, el sistema lo obtiene automáticamente.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -110,29 +114,25 @@ SALES_TOOLS = [
                     },
                     "recurrencia": {
                         "type": "integer",
-                        "description": "Frecuencia de publicación deseada: 1=Diario, 2=Cada 2 días, 3=Cada 3 días, 7=Semanal, etc.",
+                        "description": "Frecuencia de publicación deseada: 1=Diario, 2=Cada 2 días, 3=Cada 3 días, 7=Semanal. Default 3 si no especificaron.",
                         "minimum": 1,
                         "maximum": 30
                     },
                     "notas": {
                         "type": "string",
-                        "description": "Notas especiales a considerar para la generación de contenido (estilo, productos destacados, promociones, etc.)"
+                        "description": "Notas especiales que el cliente mencionó. Puede estar vacío si no dio detalles."
                     },
                     "background": {
                         "type": "string",
-                        "description": "Descripción completa del negocio: qué hacen, servicios/productos, valores, historia, etc."
+                        "description": "Descripción del negocio: qué hacen, servicios/productos. Basado en lo que el cliente te dijo."
                     },
                     "personas": {
                         "type": "integer",
                         "description": "Número de personas (solo para tipo Personal como influencers, bandas musicales, etc.)",
                         "minimum": 1
-                    },
-                    "whatsapp": {
-                        "type": "string",
-                        "description": "Número de WhatsApp del cliente"
                     }
                 },
-                "required": ["cliente", "tipo", "recurrencia", "background", "whatsapp"],
+                "required": ["cliente", "tipo", "background"],
                 "additionalProperties": False
             }
         }

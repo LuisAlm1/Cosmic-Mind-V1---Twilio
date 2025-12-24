@@ -95,26 +95,26 @@ def save_lead_to_sheets(whatsapp: str, nombre_negocio: str = "", notas: str = ""
 def save_client_info_to_sheets(
     cliente: str,
     tipo: str,
-    recurrencia: int,
+    background: str,
+    recurrencia: int = 3,
     notas: str = "",
-    background: str = "",
     personas: int = None,
     whatsapp: str = ""
 ):
     """
-    Guarda la información completa del cliente en Google Sheets.
+    Guarda la información completa del cliente en Google Sheets y genera post de muestra.
 
     Args:
         cliente: Nombre del negocio
         tipo: Servicio, Producto, Personal, Inmobiliaria
-        recurrencia: 1=Diario, 2=Cada 2 días, etc.
-        notas: Notas a considerar para generar contenido
         background: Información del negocio
+        recurrencia: 1=Diario, 2=Cada 2 días, etc. (default: 3)
+        notas: Notas a considerar para generar contenido
         personas: Número de personas (para tipo Personal)
         whatsapp: Número de WhatsApp del cliente
 
     Returns:
-        dict: {"success": bool, "message": str}
+        dict: {"success": bool, "message": str, "sample_post": dict}
     """
     try:
         service = get_sheets_service()
@@ -146,10 +146,34 @@ def save_client_info_to_sheets(
         ).execute()
 
         logger.info(f"Cliente guardado en Google Sheets: {cliente}")
-        return {
-            "success": True,
-            "message": f"Cliente guardado exitosamente. {result.get('updates', {}).get('updatedCells', 0)} celdas actualizadas."
-        }
+
+        # Generar post de muestra
+        try:
+            from image_generator import generate_sample_post
+
+            logger.info(f"Generando post de muestra para {cliente}...")
+            sample_post_result = generate_sample_post(
+                cliente=cliente,
+                tipo=tipo,
+                background=background,
+                notas=notas,
+                recurrencia=recurrencia
+            )
+
+            return {
+                "success": True,
+                "message": f"Cliente guardado exitosamente. {result.get('updates', {}).get('updatedCells', 0)} celdas actualizadas.",
+                "sample_post": sample_post_result
+            }
+
+        except Exception as post_error:
+            logger.error(f"Error generando post de muestra: {post_error}")
+            # Aún así devolvemos éxito porque el guardado funcionó
+            return {
+                "success": True,
+                "message": f"Cliente guardado, pero hubo un error generando el post de muestra: {str(post_error)}",
+                "sample_post": None
+            }
 
     except HttpError as error:
         logger.error(f"Error HTTP al guardar cliente: {error}")
