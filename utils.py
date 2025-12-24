@@ -152,6 +152,7 @@ async def send_to_assistant(
 
         # ===== RECUPERAR HISTORIAL DE MENSAJES PARA MANTENER CONTEXTO =====
         messages = []
+        is_first_message = True
 
         if conv_id:
             try:
@@ -174,6 +175,10 @@ async def send_to_assistant(
                             .limit(20)
                         )
                         previous_messages = messages_result.scalars().all()
+
+                        # Si hay mensajes previos, no es el primer mensaje
+                        if previous_messages:
+                            is_first_message = False
 
                         # Construir historial de mensajes
                         for idx, msg in enumerate(previous_messages):
@@ -215,13 +220,26 @@ async def send_to_assistant(
                 logger.error(f"Error al recuperar historial de mensajes: {e}")
                 # Continuar sin historial en caso de error
 
+        # ===== AGREGAR SYSTEM PROMPT PARA VENTAS EN EL PRIMER MENSAJE =====
+        from sales_tools_definitions import SALES_SYSTEM_PROMPT, SALES_TOOLS
+
+        if is_first_message:
+            # Insertar el system prompt al inicio
+            messages.insert(0, {
+                "role": "system",
+                "content": SALES_SYSTEM_PROMPT
+            })
+            logger.info("System prompt de ventas agregado (primer mensaje de la conversación)")
+
         # Agregar el mensaje actual del usuario
         messages.append({"role": "user", "content": user_message_content})
 
-        # Realizar llamada a Responses API con conversation_id
+        # Realizar llamada a Responses API con conversation_id y function calling
         completion_params = {
             "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
             "messages": messages,
+            "tools": SALES_TOOLS,  # Agregar herramientas para function calling
+            "tool_choice": "auto",  # El modelo decide cuándo llamar funciones
             "store": True  # Guardar en conversation history
         }
 
@@ -237,13 +255,85 @@ async def send_to_assistant(
             **completion_params
         )
 
-        # Extraer la respuesta
+        # ===== MANEJAR FUNCTION CALLING =====
         if response and response.choices and len(response.choices) > 0:
-            assistant_message = response.choices[0].message.content
-            logger.info(f"Respuesta recibida: {assistant_message}")
+            response_message = response.choices[0].message
 
-            # Retornar en formato compatible con el código existente
-            return [{"text": {"value": assistant_message}}]
+            # Verificar si el asistente quiere llamar funciones
+            if response_message.tool_calls:
+                logger.info(f"El asistente quiere llamar {len(response_message.tool_calls)} función(es)")
+
+                # Agregar el mensaje del asistente (con tool_calls) al historial
+                messages.append(response_message)
+
+                # Ejecutar cada función solicitada
+                for tool_call in response_message.tool_calls:
+                    function_name = tool_call.function.name
+                    function_args = json.loads(tool_call.function.arguments)
+
+                    logger.info(f"Ejecutando función: {function_name} con argumentos: {function_args}")
+
+                    # Ejecutar la función desde el function_map
+                    if function_name in function_map:
+                        try:
+                            function_to_call = function_map[function_name]
+                            # Llamar la función con los argumentos
+                            function_response = function_to_call(**function_args)
+
+                            # Si la función es async, hacer await
+                            if inspect.iscoroutinefunction(function_to_call):
+                                function_response = await function_response
+
+                            logger.info(f"Resultado de {function_name}: {function_response}")
+
+                            # Agregar el resultado de la función al historial
+                            messages.append({
+                                "role": "tool",
+                                "tool_call_id": tool_call.id,
+                                "name": function_name,
+                                "content": json.dumps(function_response, ensure_ascii=False)
+                            })
+                        except Exception as func_error:
+                            logger.error(f"Error ejecutando función {function_name}: {func_error}")
+                            messages.append({
+                                "role": "tool",
+                                "tool_call_id": tool_call.id,
+                                "name": function_name,
+                                "content": json.dumps({"success": False, "error": str(func_error)})
+                            })
+                    else:
+                        logger.error(f"Función no encontrada: {function_name}")
+                        messages.append({
+                            "role": "tool",
+                            "tool_call_id": tool_call.id,
+                            "name": function_name,
+                            "content": json.dumps({"success": False, "error": "Función no disponible"})
+                        })
+
+                # Llamar nuevamente a la API con los resultados de las funciones
+                completion_params["messages"] = messages
+                second_response = await asyncio.to_thread(
+                    client.chat.completions.create,
+                    **completion_params
+                )
+
+                # Obtener la respuesta final del asistente
+                if second_response and second_response.choices and len(second_response.choices) > 0:
+                    final_message = second_response.choices[0].message.content
+                    logger.info(f"Respuesta final después de ejecutar funciones: {final_message}")
+                    return [{"text": {"value": final_message}}]
+                else:
+                    logger.error("No se recibió respuesta después de ejecutar funciones")
+                    return "Error al procesar la respuesta después de ejecutar funciones."
+
+            # Si no hay tool_calls, es una respuesta normal
+            elif response_message.content:
+                assistant_message = response_message.content
+                logger.info(f"Respuesta recibida: {assistant_message}")
+                return [{"text": {"value": assistant_message}}]
+            else:
+                logger.error("No se recibió contenido ni tool_calls")
+                return "Error: respuesta vacía del asistente."
         else:
             logger.error("No se recibió respuesta válida de la API.")
             return "Error al procesar la respuesta."
