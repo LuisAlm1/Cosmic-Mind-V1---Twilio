@@ -174,8 +174,9 @@ async def send_to_assistant(
                         message_count = count_result.scalar()
                         is_first_message = (message_count == 0)
 
-                        # Obtener openai_conversation_id si ya existe
-                        openai_conversation_id = conversation.metadata.get("openai_conversation_id") if conversation.metadata else None
+                        # Obtener openai_conversation_id si ya existe (metadata es JSON/dict o None)
+                        if conversation.metadata and isinstance(conversation.metadata, dict):
+                            openai_conversation_id = conversation.metadata.get("openai_conversation_id")
 
                         logger.info(f"Mensajes en conversación: {message_count}, primer_mensaje: {is_first_message}, openai_conv_id: {openai_conversation_id}")
 
@@ -212,9 +213,10 @@ async def send_to_assistant(
                             )
                             conversation = conv_result.scalars().first()
                             if conversation:
-                                if not conversation.metadata:
-                                    conversation.metadata = {}
-                                conversation.metadata["openai_conversation_id"] = openai_conversation_id
+                                # Crear un nuevo diccionario para evitar problemas con JSON mutable
+                                metadata = conversation.metadata.copy() if conversation.metadata else {}
+                                metadata["openai_conversation_id"] = openai_conversation_id
+                                conversation.metadata = metadata
                                 await session.commit()
                                 logger.info(f"OpenAI conversation_id guardado en DB: {openai_conversation_id}")
                 else:
