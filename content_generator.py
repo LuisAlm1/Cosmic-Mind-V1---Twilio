@@ -226,9 +226,9 @@ Responde ÚNICAMENTE con JSON válido:
 🎬 GENERA contenido que detenga el scroll, se vea auténtico a la industria, y genere engagement real.
 """
 
-        # Extraer solo el prompt de imagen para Gemini (será generado por OpenAI primero)
+        # Devolver solo lo esencial (no el full_prompt completo para evitar overflow)
         return {
-            "full_prompt": full_prompt,
+            "full_prompt": full_prompt,  # Se usa solo para OpenAI, no se guarda en BD
             "industry": industry,
             "cliente": cliente,
             "success": True

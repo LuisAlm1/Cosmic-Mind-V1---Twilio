@@ -150,89 +150,52 @@ async def send_to_assistant(
 
         logger.info(f"Contenido que se enviará: {json.dumps(user_message_content, indent=2)}")
 
-        # ===== RECUPERAR HISTORIAL DE MENSAJES PARA MANTENER CONTEXTO =====
-        messages = []
+        # ===== VERIFICAR SI ES EL PRIMER MENSAJE (para agregar system prompt) =====
         is_first_message = True
 
         if conv_id:
             try:
                 from database import get_session, Message, Conversation
-                from sqlalchemy import select
+                from sqlalchemy import select, func
 
                 async with get_session() as session:
-                    # Obtener la conversación
+                    # Obtener la conversación y contar mensajes
                     conv_result = await session.execute(
                         select(Conversation).filter_by(conversation_id=conv_id)
                     )
                     conversation = conv_result.scalars().first()
 
                     if conversation:
-                        # Recuperar mensajes previos de esta conversación (últimos 20 para no exceder tokens)
-                        messages_result = await session.execute(
-                            select(Message)
+                        # Contar mensajes previos (si hay > 0, no es el primer mensaje)
+                        count_result = await session.execute(
+                            select(func.count(Message.id))
                             .filter_by(conversation_id=conversation.id)
-                            .order_by(Message.created_at.asc())
-                            .limit(20)
                         )
-                        previous_messages = messages_result.scalars().all()
-
-                        # Si hay mensajes previos, no es el primer mensaje
-                        if previous_messages:
-                            is_first_message = False
-
-                        # Construir historial de mensajes
-                        for idx, msg in enumerate(previous_messages):
-                            # Determinar el rol basado en el patrón del message_id:
-                            # - UUIDs (36 chars con guiones) = mensajes del asistente
-                            # - IDs de Twilio (empiezan con SM o MM) = mensajes del usuario
-                            # - Como fallback: alternar (índices pares = user, impares = assistant)
-
-                            message_id = msg.message_id
-
-                            # Detectar UUID: formato xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx (36 caracteres)
-                            is_uuid = (
-                                len(message_id) == 36 and
-                                message_id.count('-') == 4 and
-                                all(c in '0123456789abcdefABCDEF-' for c in message_id)
-                            )
-
-                            # Detectar IDs de Twilio
-                            is_twilio = message_id.startswith(('SM', 'MM', 'WA'))
-
-                            if is_uuid:
-                                role = "assistant"
-                            elif is_twilio:
-                                role = "user"
-                            else:
-                                # Fallback: alternar user/assistant
-                                role = "user" if idx % 2 == 0 else "assistant"
-
-                            messages.append({
-                                "role": role,
-                                "content": msg.message_content
-                            })
-
-                        logger.info(f"Recuperados {len(previous_messages)} mensajes previos para contexto")
-                    else:
-                        logger.warning(f"No se encontró conversación con ID: {conv_id}")
+                        message_count = count_result.scalar()
+                        is_first_message = (message_count == 0)
+                        logger.info(f"Mensajes en conversación: {message_count}, es_primer_mensaje: {is_first_message}")
 
             except Exception as e:
-                logger.error(f"Error al recuperar historial de mensajes: {e}")
-                # Continuar sin historial en caso de error
+                logger.error(f"Error al verificar primer mensaje: {e}")
+                # Continuar asumiendo que es el primer mensaje
 
-        # ===== AGREGAR SYSTEM PROMPT PARA VENTAS EN EL PRIMER MENSAJE =====
+        # ===== CONSTRUIR MENSAJES (solo mensaje actual + system si es primero) =====
         from sales_tools_definitions import SALES_SYSTEM_PROMPT, SALES_TOOLS
 
+        messages = []
+
         if is_first_message:
-            # Insertar el system prompt al inicio
-            messages.insert(0, {
+            # Agregar system prompt solo en el primer mensaje
+            messages.append({
                 "role": "system",
                 "content": SALES_SYSTEM_PROMPT
             })
-            logger.info("System prompt de ventas agregado (primer mensaje de la conversación)")
+            logger.info("System prompt de ventas agregado (primer mensaje)")
 
         # Agregar el mensaje actual del usuario
         messages.append({"role": "user", "content": user_message_content})
+
+        logger.info(f"Confiando en OpenAI store=True para mantener contexto. Solo enviando mensaje actual.")
 
         # Realizar llamada a Responses API con conversation_id y function calling
         completion_params = {
@@ -247,7 +210,7 @@ async def send_to_assistant(
         if conv_id:
             completion_params["metadata"] = {"conversation_id": conv_id}
 
-        logger.info(f"Llamando a Responses API con conversation_id: {conv_id} y {len(messages)} mensajes en el historial")
+        logger.info(f"Llamando a Responses API con conversation_id: {conv_id}, mensaje actual + {'system prompt' if is_first_message else 'sin system prompt'}")
 
         # Llamar a la API de forma asíncrona
         response = await asyncio.to_thread(
@@ -295,17 +258,26 @@ async def send_to_assistant(
 
                             logger.info(f"Resultado de {function_name}: {json.dumps(function_response, ensure_ascii=False)[:300]}")
 
-                            # Si hay sample_post en la respuesta, guardarlo
+                            # Si hay sample_post en la respuesta, guardarlo Y eliminarlo del historial
                             if isinstance(function_response, dict) and "sample_post" in function_response:
                                 sample_post_data = function_response.get("sample_post")
                                 logger.info("Post de muestra detectado en la respuesta")
 
-                            # Agregar el resultado de la función al historial
+                                # Crear versión simplificada sin sample_post para el historial
+                                simplified_response = {
+                                    "success": function_response.get("success"),
+                                    "message": function_response.get("message"),
+                                    "sample_generated": True  # Solo indicamos que se generó
+                                }
+                            else:
+                                simplified_response = function_response
+
+                            # Agregar el resultado SIMPLIFICADO de la función al historial
                             messages.append({
                                 "role": "tool",
                                 "tool_call_id": tool_call.id,
                                 "name": function_name,
-                                "content": json.dumps(function_response, ensure_ascii=False)
+                                "content": json.dumps(simplified_response, ensure_ascii=False)
                             })
                         except Exception as func_error:
                             logger.error(f"Error ejecutando función {function_name}: {func_error}")
