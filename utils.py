@@ -424,6 +424,7 @@ async def send_to_assistant(
                     return [{"text": {"value": "He guardado tu información. Te contactaremos pronto."}}]
             else:
                 logger.error(f"Error en segunda llamada: {second_response_raw.status_code}")
+                logger.error(f"Detalle del error: {second_response_raw.text[:500] if second_response_raw.text else 'Sin detalle'}")
                 return [{"text": {"value": "He guardado tu información. Te contactaremos pronto."}}]
 
         # Si es un mensaje normal (no function call)
@@ -572,6 +573,7 @@ async def send_to_assistant(
                         return [{"text": {"value": "He guardado tu información. Te contactaremos pronto."}}]
                 else:
                     logger.error(f"Error en segunda llamada: {second_response_raw.status_code}")
+                    logger.error(f"Detalle del error: {second_response_raw.text[:500] if second_response_raw.text else 'Sin detalle'}")
                     return [{"text": {"value": "He guardado tu información. Te contactaremos pronto."}}]
 
             # Si no hay tool_calls, respuesta normal
