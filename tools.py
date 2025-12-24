@@ -56,7 +56,7 @@ from stripe_integration import (
     list_payments_by_metadata,
     create_payment_intent,
     retrieve_payment_intent,
-    refund_payment, 
+    refund_payment,
     confirm_payment
 )
 
@@ -64,6 +64,12 @@ from developer import (
     buscar_archivos_y_carpetas_async,
     leer_archivo_async,
     crear_archivo_o_carpeta_async
+)
+
+# Importar funciones de Google Sheets
+from google_sheets_integration import (
+    save_lead_to_sheets,
+    save_client_info_to_sheets
 )
 
 
@@ -124,7 +130,9 @@ function_map = {
     "buscar_archivos_y_carpetas_async": buscar_archivos_y_carpetas_async,
     "leer_archivo_async": leer_archivo_async,
     "crear_archivo_o_carpeta_async": crear_archivo_o_carpeta_async,
-
     # Función de datos de ticker
-    "obtener_datos_ticker": obtener_datos_ticker
+    "obtener_datos_ticker": obtener_datos_ticker,
+    # Funciones de Google Sheets para ventas
+    "save_lead_to_sheets": save_lead_to_sheets,
+    "save_client_info_to_sheets": save_client_info_to_sheets,
 }
