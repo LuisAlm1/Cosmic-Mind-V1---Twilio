@@ -20,6 +20,7 @@ from sqlalchemy import (
     select,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSON
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -120,6 +121,7 @@ class Conversation(Base):
     phone_number = Column(String, nullable=True)
     is_deleted = Column(Boolean, default=False, nullable=False)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    metadata = Column(JSON, nullable=True)  # Para almacenar openai_conversation_id y otros datos
 
     # Relaciones
     user = relationship("User", back_populates="conversations")
