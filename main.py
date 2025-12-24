@@ -413,13 +413,42 @@ async def procesar_mensaje(form):
                     try:
                         # Guardar imagen en el directorio público
                         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                        img_filename = f"sample_post_{timestamp}.png"
+                        img_filename = f"sample_post_{timestamp}.jpg"  # Cambiar a JPG
                         img_path = os.path.join(PUBLIC_IMAGE_DIR, img_filename)
 
-                        # Decodificar y guardar
+                        # Decodificar imagen
                         img_bytes = base64.b64decode(img_data['base64'])
-                        with open(img_path, 'wb') as f:
-                            f.write(img_bytes)
+
+                        # Convertir a formato compatible con WhatsApp usando PIL
+                        from PIL import Image
+                        from io import BytesIO
+
+                        # Abrir imagen desde bytes
+                        image = Image.open(BytesIO(img_bytes))
+
+                        # Convertir a RGB si es necesario (elimina canal alpha y otros modos)
+                        if image.mode in ('RGBA', 'LA', 'P'):
+                            # Crear fondo blanco
+                            background = Image.new('RGB', image.size, (255, 255, 255))
+                            if image.mode == 'P':
+                                image = image.convert('RGBA')
+                            background.paste(image, mask=image.split()[-1] if image.mode == 'RGBA' else None)
+                            image = background
+                        elif image.mode != 'RGB':
+                            image = image.convert('RGB')
+
+                        # Redimensionar si es muy grande (máximo 1920x1920 para WhatsApp)
+                        max_size = 1920
+                        if image.width > max_size or image.height > max_size:
+                            image.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
+                            app.logger.info(f"Imagen redimensionada a: {image.size}")
+
+                        # Guardar como JPEG optimizado (calidad 85, tamaño reducido)
+                        image.save(img_path, 'JPEG', quality=85, optimize=True)
+
+                        # Verificar tamaño del archivo
+                        file_size = os.path.getsize(img_path)
+                        app.logger.info(f"Tamaño de imagen optimizada: {file_size / 1024 / 1024:.2f} MB")
 
                         # Construir URL pública
                         img_url = f"{PUBLIC_IMAGE_URL}{img_filename}"
