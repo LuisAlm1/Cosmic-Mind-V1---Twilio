@@ -426,9 +426,14 @@ async def procesar_mensaje(form):
 
                         app.logger.info(f"Imagen guardada en: {img_path}, URL: {img_url}")
 
+                        # Log para debugging
+                        caption_text = img_data.get('caption', '')
+                        app.logger.info(f"Caption a enviar: {repr(caption_text)}")
+                        app.logger.info(f"Media URL a enviar: {repr(img_url)}")
+
                         # Enviar imagen via WhatsApp
                         await send_twilio_message(
-                            message_body=img_data.get('caption', ''),
+                            message_body=caption_text,
                             to_number=from_number,
                             media_url=img_url
                         )
@@ -481,8 +486,13 @@ async def send_twilio_message(message_body, to_number, media_url=None):
     try:
         client = Client(twilio_sid, twilio_token)
         messages = split_message(message_body)
-        for part in messages:
+
+        app.logger.info(f"send_twilio_message - media_url recibida: {repr(media_url)}")
+        app.logger.info(f"send_twilio_message - número de partes del mensaje: {len(messages)}")
+
+        for i, part in enumerate(messages):
             if media_url:
+                app.logger.info(f"Parte {i+1}: Enviando con media_url: {repr(media_url)}")
                 client.messages.create(
                     body=part,
                     from_=os.getenv("TWILIO_PHONE_NUMBER"),
