@@ -349,7 +349,11 @@ async def procesar_mensaje(form):
         if isinstance(response, list):
             for item in response:
                 if isinstance(item, dict) and 'text' in item:
-                    response_text += item['text']
+                    # Check if text is a dict with 'value' key (Responses API format)
+                    if isinstance(item['text'], dict) and 'value' in item['text']:
+                        response_text += item['text']['value']
+                    else:
+                        response_text += str(item['text'])
                 elif hasattr(item, 'text') and hasattr(item.text, 'value'):
                     response_text += item.text.value
                 elif hasattr(item, 'value'):
@@ -504,7 +508,12 @@ async def webapp_message():
         # Procesar la respuesta
         response_text = ""
         if isinstance(response, list):
-            response_text = " ".join(str(item.get('text', {}).get('value', '')) for item in response if isinstance(item, dict))
+            for item in response:
+                if isinstance(item, dict) and 'text' in item:
+                    if isinstance(item['text'], dict) and 'value' in item['text']:
+                        response_text += item['text']['value']
+                    else:
+                        response_text += str(item['text'])
         elif isinstance(response, dict):
             response_text = response.get('text', '')
         else:
@@ -535,7 +544,14 @@ async def webapp_message():
 def extract_text_from_response(response):
     """Extraer texto de la respuesta del asistente."""
     if isinstance(response, list):
-        return " ".join([item.get('text', '') for item in response if isinstance(item, dict)])
+        result = []
+        for item in response:
+            if isinstance(item, dict) and 'text' in item:
+                if isinstance(item['text'], dict) and 'value' in item['text']:
+                    result.append(item['text']['value'])
+                else:
+                    result.append(str(item['text']))
+        return " ".join(result)
     elif isinstance(response, dict):
         return response.get('text', '')
     return str(response)
@@ -623,7 +639,11 @@ async def stripe_webhook():
                                 if isinstance(response, list):
                                     for item in response:
                                         if isinstance(item, dict) and 'text' in item:
-                                            response_text += str(item['text'].get('value', ''))
+                                            # Check if text is a dict with 'value' key (Responses API format)
+                                            if isinstance(item['text'], dict) and 'value' in item['text']:
+                                                response_text += item['text']['value']
+                                            else:
+                                                response_text += str(item['text'])
                                 elif isinstance(response, dict):
                                     response_text = response.get('text', '')
                                 else:
