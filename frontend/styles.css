@@ -2,12 +2,15 @@
    AGATHOS CREATIVE HOUSE - Estilos
    ========================================== */
 
-/* Variables */
+/* Variables - Paleta basada en el logo */
 :root {
-    --color-primary: #1a1a2e;
-    --color-secondary: #16213e;
-    --color-accent: #e94560;
-    --color-accent-light: #ff6b6b;
+    --color-primary: #2D1B69;
+    --color-secondary: #1a1145;
+    --color-accent: #F7B731;
+    --color-accent-light: #FFCC00;
+    --color-magenta: #E91E63;
+    --color-cyan: #00D9FF;
+    --color-orange: #FF6B35;
     --color-text: #333;
     --color-text-light: #666;
     --color-white: #fff;
@@ -16,8 +19,8 @@
     --font-heading: 'Playfair Display', serif;
     --font-body: 'Montserrat', sans-serif;
     --transition: all 0.3s ease;
-    --shadow: 0 10px 40px rgba(0, 0, 0, 0.1);
-    --shadow-hover: 0 20px 60px rgba(0, 0, 0, 0.15);
+    --shadow: 0 10px 40px rgba(45, 27, 105, 0.15);
+    --shadow-hover: 0 20px 60px rgba(45, 27, 105, 0.25);
 }
 
 /* Reset */
@@ -75,23 +78,22 @@ body {
 
 .logo {
     display: flex;
-    flex-direction: column;
+    align-items: center;
     text-decoration: none;
 }
 
-.logo-text {
-    font-family: var(--font-heading);
-    font-size: 1.5rem;
-    font-weight: 700;
-    color: var(--color-primary);
-    letter-spacing: 3px;
+.logo-img {
+    height: 55px;
+    width: auto;
+    transition: var(--transition);
 }
 
-.logo-sub {
-    font-size: 0.65rem;
-    color: var(--color-accent);
-    letter-spacing: 4px;
-    font-weight: 600;
+.logo-img:hover {
+    transform: scale(1.05);
+}
+
+.header.scrolled .logo-img {
+    height: 45px;
 }
 
 .nav-links {
@@ -115,15 +117,16 @@ body {
 }
 
 .btn-contact {
-    background: var(--color-accent);
+    background: linear-gradient(135deg, var(--color-magenta) 0%, var(--color-orange) 100%);
     color: var(--color-white) !important;
     padding: 12px 25px;
     border-radius: 30px;
 }
 
 .btn-contact:hover {
-    background: var(--color-accent-light) !important;
+    background: linear-gradient(135deg, var(--color-orange) 0%, var(--color-magenta) 100%);
     color: var(--color-white) !important;
+    transform: translateY(-2px);
 }
 
 .mobile-menu {
@@ -217,14 +220,15 @@ body {
 }
 
 .btn-primary {
-    background: var(--color-accent);
-    color: var(--color-white);
+    background: linear-gradient(135deg, var(--color-accent) 0%, var(--color-orange) 100%);
+    color: var(--color-primary);
+    font-weight: 700;
 }
 
 .btn-primary:hover {
-    background: var(--color-accent-light);
+    background: linear-gradient(135deg, var(--color-accent-light) 0%, var(--color-accent) 100%);
     transform: translateY(-3px);
-    box-shadow: 0 10px 30px rgba(233, 69, 96, 0.3);
+    box-shadow: 0 10px 30px rgba(247, 183, 49, 0.4);
 }
 
 .btn-secondary {
@@ -254,9 +258,9 @@ body {
     transform: translateY(-50%);
     width: 600px;
     height: 600px;
-    background: linear-gradient(135deg, var(--color-accent) 0%, var(--color-accent-light) 100%);
+    background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-magenta) 50%, var(--color-cyan) 100%);
     border-radius: 50%;
-    opacity: 0.1;
+    opacity: 0.15;
     z-index: 1;
 }
 
@@ -316,7 +320,7 @@ body {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: linear-gradient(135deg, var(--color-accent) 0%, var(--color-accent-light) 100%);
+    background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-magenta) 100%);
     border-radius: 12px;
     margin-bottom: 25px;
 }
@@ -399,13 +403,17 @@ body {
 }
 
 .visual-box {
-    background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-secondary) 100%);
+    background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-magenta) 100%);
     border-radius: 15px;
 }
 
 .visual-box:first-child {
     grid-row: span 2;
-    background: linear-gradient(135deg, var(--color-accent) 0%, var(--color-accent-light) 100%);
+    background: linear-gradient(135deg, var(--color-accent) 0%, var(--color-orange) 100%);
+}
+
+.visual-box:last-child {
+    background: linear-gradient(135deg, var(--color-cyan) 0%, var(--color-primary) 100%);
 }
 
 /* ==========================================
@@ -536,12 +544,9 @@ body {
     border-bottom: 1px solid rgba(255, 255, 255, 0.1);
 }
 
-.footer-brand .logo-text {
-    color: var(--color-white);
-}
-
-.footer-brand .logo-sub {
-    color: var(--color-accent);
+.footer-logo {
+    height: 70px;
+    width: auto;
 }
 
 .footer-brand p {
