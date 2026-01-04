@@ -180,7 +180,8 @@ def save_client_info_to_sheets(
     recurrencia: int = 3,
     notas: str = "",
     personas: int = None,
-    whatsapp: str = ""
+    whatsapp: str = "",
+    sheets_id: str = None
 ):
     """
     Guarda la información completa del cliente en Google Sheets.
@@ -193,6 +194,7 @@ def save_client_info_to_sheets(
         notas: Notas a considerar para generar contenido
         personas: Número de personas (para tipo Personal)
         whatsapp: Número de WhatsApp del cliente
+        sheets_id: ID del Google Sheet (opcional, usa el por defecto si no se especifica)
 
     Returns:
         dict: {"success": bool, "message": str}
@@ -201,6 +203,9 @@ def save_client_info_to_sheets(
         service = get_sheets_service()
         if not service:
             return {"success": False, "message": "No se pudo autenticar con Google Sheets"}
+
+        # Usar sheets_id del cliente o el por defecto
+        target_spreadsheet_id = sheets_id or SPREADSHEET_ID
 
         # Preparar datos
         fecha_inicio = datetime.now().strftime("%Y-%m-%d")
@@ -219,7 +224,7 @@ def save_client_info_to_sheets(
         # Insertar en la hoja de Clientes
         body = {'values': values}
         result = service.spreadsheets().values().append(
-            spreadsheetId=SPREADSHEET_ID,
+            spreadsheetId=target_spreadsheet_id,
             range=f'{CLIENTES_SHEET}!A:I',
             valueInputOption='RAW',
             insertDataOption='INSERT_ROWS',
@@ -244,7 +249,8 @@ def save_client_info_to_sheets(
 def save_client_media(
     cliente: str,
     media_url: str,
-    media_type: str
+    media_type: str,
+    sheets_id: str = None
 ):
     """
     Guarda una imagen (logo o foto de producto) en carpeta pública local
@@ -254,6 +260,7 @@ def save_client_media(
         cliente: Nombre del negocio (se usará para crear la carpeta)
         media_url: URL de la imagen a descargar
         media_type: "logo" o "producto"
+        sheets_id: ID del Google Sheet (opcional, usa el por defecto si no se especifica)
 
     Returns:
         dict: {"success": bool, "message": str, "public_url": str}
@@ -315,11 +322,13 @@ def save_client_media(
         try:
             service = get_sheets_service()
             if service:
+                # Usar sheets_id del cliente o el por defecto
+                target_spreadsheet_id = sheets_id or SPREADSHEET_ID
                 fecha = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 values = [[cliente, media_type, public_url, fecha]]
                 body = {'values': values}
                 service.spreadsheets().values().append(
-                    spreadsheetId=SPREADSHEET_ID,
+                    spreadsheetId=target_spreadsheet_id,
                     range=f'{CLIENTE_MEDIA_SHEET}!A:D',
                     valueInputOption='RAW',
                     insertDataOption='INSERT_ROWS',

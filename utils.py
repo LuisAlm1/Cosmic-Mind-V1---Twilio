@@ -116,7 +116,8 @@ async def send_to_assistant(
     twilio_sid=None,
     twilio_auth_token=None,
     from_number=None,
-    to_number=None
+    to_number=None,
+    client_config=None
 ):
     """Enviar mensaje usando /v1/responses API con conversation para mantener contexto."""
     try:
@@ -234,13 +235,21 @@ async def send_to_assistant(
         # ===== CONSTRUIR INPUT PARA /v1/responses =====
         from sales_tools_definitions import SALES_SYSTEM_PROMPT, SALES_TOOLS
 
+        # Usar el system prompt del cliente si está configurado, o el por defecto
+        if client_config and client_config.system_prompt:
+            active_system_prompt = client_config.system_prompt
+            logger.info(f"Usando system prompt del cliente: {client_config.name}")
+        else:
+            active_system_prompt = SALES_SYSTEM_PROMPT
+            logger.info("Usando system prompt por defecto")
+
         input_messages = []
 
         if is_first_message:
             # System prompt solo en primer mensaje (formato Responses API)
             input_messages.append({
                 "role": "system",
-                "content": [{"type": "input_text", "text": SALES_SYSTEM_PROMPT}]
+                "content": [{"type": "input_text", "text": active_system_prompt}]
             })
             logger.info("System prompt agregado (primer mensaje)")
 
@@ -320,10 +329,19 @@ async def send_to_assistant(
                 if function_name in function_map:
                     function_to_call = function_map[function_name]
 
-                    # Inyectar WhatsApp
-                    if function_name == "save_client_info_to_sheets" and from_number:
-                        function_args["whatsapp"] = from_number
-                        logger.info(f"WhatsApp inyectado: {from_number}")
+                    # Inyectar WhatsApp y sheets_id para funciones de Google Sheets
+                    if function_name == "save_client_info_to_sheets":
+                        if from_number:
+                            function_args["whatsapp"] = from_number
+                            logger.info(f"WhatsApp inyectado: {from_number}")
+                        if client_config and client_config.sheets_id:
+                            function_args["sheets_id"] = client_config.sheets_id
+                            logger.info(f"Sheets ID inyectado: {client_config.sheets_id}")
+
+                    if function_name == "save_client_media":
+                        if client_config and client_config.sheets_id:
+                            function_args["sheets_id"] = client_config.sheets_id
+                            logger.info(f"Sheets ID inyectado para media: {client_config.sheets_id}")
 
                     # Ejecutar
                     function_response = function_to_call(**function_args)
