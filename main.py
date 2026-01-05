@@ -24,6 +24,7 @@ from sqlalchemy import select
 # Importa el Blueprint o la ruta desde database.py
 from database import admin_bp
 from funciones import send_text_message
+from client_config import get_client, ClientConfig
 
 
 from funciones import(
@@ -265,13 +266,55 @@ async def twilio_webhook():
     return "", 200, {'Content-Type': 'text/plain'}
 
 
-async def procesar_mensaje(form):
+@app.route('/webhook/<client_id>', methods=['POST'])
+async def client_webhook(client_id: str):
+    """
+    Webhook dinámico para clientes.
+    Cada cliente tiene su propio endpoint: /webhook/agathos, /webhook/inmobiliaria-xyz, etc.
+    """
+    # Cargar configuración del cliente
+    client_config = get_client(client_id)
+    if not client_config:
+        app.logger.error(f"Cliente no encontrado: {client_id}")
+        return {"error": f"Cliente '{client_id}' no configurado"}, 404
+
+    app.logger.info(f"Webhook recibido para cliente: {client_config.name}")
+
+    form = await quart_request.form
+    from_number = form.get('From')
+    message_body = form.get('Body', '').strip()
+
+    # Manejar el comando `Reiniciar conversación`
+    if message_body.lower() in ["reiniciar hilo", "reiniciar conversacion", "nueva conversacion"]:
+        user_id = await get_user_id(from_number)
+        current_conversation_id = await get_current_conversation_id(user_id)
+        if current_conversation_id:
+            await delete_conversation(current_conversation_id)
+            response_message = "Conversación reiniciada exitosamente. Iniciando nueva conversación..."
+        else:
+            response_message = "No se encontró una conversación activa. Iniciando nueva conversación..."
+
+        response = MessagingResponse()
+        response.message(response_message)
+        return str(response)
+
+    # Procesar mensaje con la configuración del cliente
+    asyncio.create_task(procesar_mensaje(form, client_config=client_config))
+    return "", 200, {'Content-Type': 'text/plain'}
+
+
+async def procesar_mensaje(form, client_config: ClientConfig = None):
     """Procesa un mensaje recibido, lo analiza y envía una respuesta."""
     from_number = form.get('From')
     UserName = form.get('ProfileName')
     message_body = form.get('Body', '').strip()
     message_sid = form.get('MessageSid')
     num_media = int(form.get('NumMedia', 0))
+
+    # Determinar credenciales de Twilio a usar (del cliente o las por defecto)
+    active_twilio_sid = client_config.twilio_sid if client_config else twilio_sid
+    active_twilio_token = client_config.twilio_token if client_config else twilio_token
+    active_twilio_number = client_config.twilio_number if client_config else os.getenv("TWILIO_PHONE_NUMBER")
 
     app.logger.info(f"Procesando mensaje de {from_number}: '{message_body}'")
 
@@ -321,7 +364,9 @@ async def procesar_mensaje(form):
         app.logger.error("El mensaje no contiene texto ni contenido multimedia.")
         await send_twilio_message(
             message_body="Error: El mensaje no contiene texto ni contenido multimedia válido.",
-            to_number=from_number
+            to_number=from_number,
+            twilio_credentials=(active_twilio_sid, active_twilio_token) if client_config else None,
+            from_number=active_twilio_number if client_config else None
         )
         return
 
@@ -338,10 +383,11 @@ async def procesar_mensaje(form):
             message_sid=message_sid,
             media_type=media_type or '',
             logger=app.logger,
-            twilio_sid=twilio_sid,
-            twilio_auth_token=twilio_token,
+            twilio_sid=active_twilio_sid,
+            twilio_auth_token=active_twilio_token,
             from_number=from_number,
-            to_number=from_number
+            to_number=from_number,
+            client_config=client_config
         )
 
         # Extraer texto e imágenes de la respuesta del asistente
@@ -380,6 +426,9 @@ async def procesar_mensaje(form):
 
         app.logger.info(f"Respuesta generada por el asistente: {response_text}")
 
+        # Credenciales para envío de mensajes
+        twilio_creds = (active_twilio_sid, active_twilio_token) if client_config else None
+
         # Determinar si el usuario envió un mensaje de audio
         if media_type and media_type.startswith("audio/"):
             audio_response_url = await generate_audio_response(response_text, app.logger)
@@ -388,19 +437,25 @@ async def procesar_mensaje(form):
                 await send_twilio_message(
                     message_body="Aquí está tu respuesta en audio:",
                     to_number=from_number,
-                    media_url=audio_response_url
+                    media_url=audio_response_url,
+                    twilio_credentials=twilio_creds,
+                    from_number=active_twilio_number if client_config else None
                 )
             else:
                 await send_twilio_message(
                     message_body=response_text,
-                    to_number=from_number
+                    to_number=from_number,
+                    twilio_credentials=twilio_creds,
+                    from_number=active_twilio_number if client_config else None
                 )
         else:
             # Enviar mensaje de texto
             if response_text:
                 await send_twilio_message(
                     message_body=response_text,
-                    to_number=from_number
+                    to_number=from_number,
+                    twilio_credentials=twilio_creds,
+                    from_number=active_twilio_number if client_config else None
                 )
 
             # DESHABILITADO: Ya no enviamos imágenes automáticamente
@@ -412,7 +467,9 @@ async def procesar_mensaje(form):
         response_text = "Lo siento, hubo un error al procesar tu mensaje. Inténtalo más tarde."
         await send_twilio_message(
             message_body=response_text,
-            to_number=from_number
+            to_number=from_number,
+            twilio_credentials=(active_twilio_sid, active_twilio_token) if client_config else None,
+            from_number=active_twilio_number if client_config else None
         )
 
     # Guardar mensajes en la base de datos
@@ -472,14 +529,35 @@ async def verify_media_url_accessible(media_url, logger, timeout=10):
         return (False, None, None, str(e))
 
 
-async def send_twilio_message(message_body, to_number, media_url=None, retry_count=0, max_retries=1):
-    """Enviar un mensaje (texto o multimedia) a través de la API de Twilio."""
+async def send_twilio_message(message_body, to_number, media_url=None, retry_count=0, max_retries=1,
+                              twilio_credentials=None, from_number=None):
+    """
+    Enviar un mensaje (texto o multimedia) a través de la API de Twilio.
+
+    Args:
+        message_body: Texto del mensaje
+        to_number: Número de destino
+        media_url: URL de media opcional
+        retry_count: Contador de reintentos
+        max_retries: Máximo de reintentos
+        twilio_credentials: Tupla opcional (sid, token) para usar credenciales de cliente
+        from_number: Número de origen opcional (para multi-cliente)
+    """
     try:
-        client = Client(twilio_sid, twilio_token)
+        # Usar credenciales del cliente o las por defecto
+        if twilio_credentials:
+            active_sid, active_token = twilio_credentials
+        else:
+            active_sid, active_token = twilio_sid, twilio_token
+
+        active_from_number = from_number or os.getenv("TWILIO_PHONE_NUMBER")
+
+        client = Client(active_sid, active_token)
         messages = split_message(message_body)
 
         app.logger.info(f"send_twilio_message - media_url recibida: {repr(media_url)}")
         app.logger.info(f"send_twilio_message - número de partes del mensaje: {len(messages)}")
+        app.logger.info(f"send_twilio_message - enviando desde: {active_from_number}")
 
         # Verificar accesibilidad de la URL de media antes de enviar
         if media_url:
@@ -489,7 +567,8 @@ async def send_twilio_message(message_body, to_number, media_url=None, retry_cou
                 if retry_count < max_retries:
                     app.logger.info(f"Reintentando en 2 segundos... (intento {retry_count + 1}/{max_retries})")
                     await asyncio.sleep(2)
-                    return await send_twilio_message(message_body, to_number, media_url, retry_count + 1, max_retries)
+                    return await send_twilio_message(message_body, to_number, media_url, retry_count + 1, max_retries,
+                                                     twilio_credentials, from_number)
                 else:
                     app.logger.error(f"Media URL sigue inaccesible después de {max_retries} reintentos. Enviando sin media.")
                     media_url = None  # Enviar sin imagen si no es accesible
@@ -501,14 +580,14 @@ async def send_twilio_message(message_body, to_number, media_url=None, retry_cou
                 app.logger.info(f"Parte {i+1}: Enviando con media_url: {repr(media_url)}")
                 client.messages.create(
                     body=part,
-                    from_=os.getenv("TWILIO_PHONE_NUMBER"),
+                    from_=active_from_number,
                     to=to_number,
                     media_url=[media_url]
                 )
             else:
                 client.messages.create(
                     body=part,
-                    from_=os.getenv("TWILIO_PHONE_NUMBER"),
+                    from_=active_from_number,
                     to=to_number
                 )
     except Exception as e:

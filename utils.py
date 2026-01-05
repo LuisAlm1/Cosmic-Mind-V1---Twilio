@@ -116,7 +116,8 @@ async def send_to_assistant(
     twilio_sid=None,
     twilio_auth_token=None,
     from_number=None,
-    to_number=None
+    to_number=None,
+    client_config=None
 ):
     """Enviar mensaje usando /v1/responses API con conversation para mantener contexto."""
     try:
@@ -234,13 +235,29 @@ async def send_to_assistant(
         # ===== CONSTRUIR INPUT PARA /v1/responses =====
         from sales_tools_definitions import SALES_SYSTEM_PROMPT, SALES_TOOLS
 
+        # Usar el system prompt del cliente si está configurado, o el por defecto
+        if client_config and client_config.system_prompt:
+            active_system_prompt = client_config.system_prompt
+            logger.info(f"Usando system prompt del cliente: {client_config.name}")
+        else:
+            active_system_prompt = SALES_SYSTEM_PROMPT
+            logger.info("Usando system prompt por defecto")
+
+        # Usar las herramientas del cliente si están configuradas, o las por defecto
+        if client_config and client_config.tools:
+            active_tools = client_config.tools
+            logger.info(f"Usando {len(active_tools)} herramientas del cliente: {client_config.name}")
+        else:
+            active_tools = SALES_TOOLS
+            logger.info("Usando herramientas por defecto")
+
         input_messages = []
 
         if is_first_message:
             # System prompt solo en primer mensaje (formato Responses API)
             input_messages.append({
                 "role": "system",
-                "content": [{"type": "input_text", "text": SALES_SYSTEM_PROMPT}]
+                "content": [{"type": "input_text", "text": active_system_prompt}]
             })
             logger.info("System prompt agregado (primer mensaje)")
 
@@ -257,9 +274,9 @@ async def send_to_assistant(
             "input": input_messages
         }
 
-        # Agregar tools
-        if SALES_TOOLS:
-            request_body["tools"] = SALES_TOOLS
+        # Agregar tools (del cliente o por defecto)
+        if active_tools:
+            request_body["tools"] = active_tools
             request_body["tool_choice"] = "auto"
 
         logger.info(f"POST /v1/responses con conversation: {openai_conversation_id}")
@@ -314,16 +331,30 @@ async def send_to_assistant(
 
             logger.info(f"Ejecutando: {function_name}")
 
+            # Usar function_map del cliente si está disponible, o el global
+            if client_config and client_config.function_map:
+                active_function_map = client_config.function_map
+                logger.info(f"Usando function_map del cliente: {client_config.name}")
+            else:
+                active_function_map = function_map
+                logger.info("Usando function_map global")
+
             try:
                 function_args = json.loads(function_args_str)
 
-                if function_name in function_map:
-                    function_to_call = function_map[function_name]
+                if function_name in active_function_map:
+                    function_to_call = active_function_map[function_name]
 
-                    # Inyectar WhatsApp
-                    if function_name == "save_client_info_to_sheets" and from_number:
+                    # Inyectar WhatsApp y sheets_id automáticamente si la función los acepta
+                    func_params = inspect.signature(function_to_call).parameters
+
+                    if 'whatsapp' in func_params and from_number:
                         function_args["whatsapp"] = from_number
                         logger.info(f"WhatsApp inyectado: {from_number}")
+
+                    if 'sheets_id' in func_params and client_config and client_config.sheets_id:
+                        function_args["sheets_id"] = client_config.sheets_id
+                        logger.info(f"Sheets ID inyectado: {client_config.sheets_id}")
 
                     # Ejecutar
                     function_response = function_to_call(**function_args)
