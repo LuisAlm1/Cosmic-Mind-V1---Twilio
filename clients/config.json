@@ -1,9 +1,9 @@
 {
   "agathos": {
     "name": "Agathos Creative House",
-    "twilio_number": "whatsapp:+14155238886",
+    "twilio_number": "whatsapp:+12792561236",
     "twilio_account": "shared",
-    "sheets_id": "",
+    "sheets_id": "1Yn0XuCd84i0LQ-kcmGl36AciS_LxBRj5CfUrbyaFCeE",
     "prompt_file": "prompts/agathos.txt",
     "tools_file": "tools/agathos.py"
   }
