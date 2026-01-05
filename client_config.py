@@ -7,12 +7,14 @@ Cada cliente tiene:
 - twilio_account: "shared" para usar cuenta principal, o dict con {sid, token}
 - sheets_id: ID del Google Sheet donde guardar leads
 - prompt_file: Ruta al archivo con el system prompt
+- tools_file: Ruta al archivo Python con las herramientas del cliente
 """
 import os
 import json
 import logging
-from typing import Optional
-from dataclasses import dataclass
+import importlib.util
+from typing import Optional, Any
+from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +34,8 @@ class ClientConfig:
     twilio_token: str
     sheets_id: str
     system_prompt: str
+    tools: list = field(default_factory=list)  # Definiciones de tools para OpenAI
+    function_map: dict = field(default_factory=dict)  # Mapeo nombre -> función
 
     def uses_shared_twilio(self) -> bool:
         """Retorna True si usa la cuenta de Twilio compartida."""
@@ -53,6 +57,40 @@ def _load_prompt(prompt_file: str) -> str:
 
     with open(prompt_path, 'r', encoding='utf-8') as f:
         return f.read().strip()
+
+
+def _load_tools(tools_file: str) -> tuple[list, dict]:
+    """
+    Carga las herramientas desde un archivo Python.
+
+    Args:
+        tools_file: Ruta relativa al archivo de herramientas (ej: "tools/agathos.py")
+
+    Returns:
+        Tupla (TOOLS, FUNCTION_MAP) del módulo cargado
+    """
+    tools_path = os.path.join(CLIENTS_DIR, tools_file)
+
+    if not os.path.exists(tools_path):
+        logger.error(f"Archivo de herramientas no encontrado: {tools_path}")
+        return [], {}
+
+    try:
+        # Cargar el módulo dinámicamente
+        spec = importlib.util.spec_from_file_location("client_tools", tools_path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        # Obtener TOOLS y FUNCTION_MAP del módulo
+        tools = getattr(module, 'TOOLS', [])
+        function_map = getattr(module, 'FUNCTION_MAP', {})
+
+        logger.info(f"Herramientas cargadas desde {tools_file}: {len(tools)} tools, {len(function_map)} funciones")
+        return tools, function_map
+
+    except Exception as e:
+        logger.error(f"Error cargando herramientas de {tools_file}: {e}")
+        return [], {}
 
 
 def _load_clients():
@@ -87,6 +125,13 @@ def _load_clients():
             prompt_file = client_data.get('prompt_file', '')
             system_prompt = _load_prompt(prompt_file) if prompt_file else ''
 
+            # Cargar herramientas
+            tools_file = client_data.get('tools_file', '')
+            if tools_file:
+                tools, function_map = _load_tools(tools_file)
+            else:
+                tools, function_map = [], {}
+
             _clients_cache[client_id] = ClientConfig(
                 client_id=client_id,
                 name=client_data.get('name', client_id),
@@ -94,10 +139,12 @@ def _load_clients():
                 twilio_sid=twilio_sid,
                 twilio_token=twilio_token,
                 sheets_id=client_data.get('sheets_id', ''),
-                system_prompt=system_prompt
+                system_prompt=system_prompt,
+                tools=tools,
+                function_map=function_map
             )
 
-            logger.info(f"Cliente cargado: {client_id} ({client_data.get('name')})")
+            logger.info(f"Cliente cargado: {client_id} ({client_data.get('name')}) - {len(tools)} herramientas")
 
         _cache_loaded = True
         logger.info(f"Total de clientes cargados: {len(_clients_cache)}")

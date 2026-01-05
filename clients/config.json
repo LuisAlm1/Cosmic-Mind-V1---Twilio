@@ -4,6 +4,7 @@
     "twilio_number": "whatsapp:+14155238886",
     "twilio_account": "shared",
     "sheets_id": "",
-    "prompt_file": "prompts/agathos.txt"
+    "prompt_file": "prompts/agathos.txt",
+    "tools_file": "tools/agathos.py"
   }
 }
